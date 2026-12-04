@@ -57,7 +57,7 @@ public class MainActivity extends Activity {
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private final Handler handler = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
-    private EditText codeInput, tokenInput;
+    private EditText codeInput;
     private TextView pairStatus, locationStatus, usageStatus, photoStatus, screenStatus;
     private WebView webView;
     private boolean shareLocation = false;
@@ -113,13 +113,11 @@ public class MainActivity extends Activity {
         page.addView(label("Permission-based Android companion",14,false));
         page.addView(label("Pair this phone with your AirLink owner dashboard. The phone user controls every permission and can disconnect at any time.",14,false));
 
-        codeInput=edit("Enter 8-digit pairing code",8);
+        codeInput=edit("Enter 8-digit dashboard code",8);
+        codeInput.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         pairStatus=label("Step 1: Create a code in the owner dashboard, then enter it here.",13,false);
-        addCard(page,"1. Secure device pairing",codeInput,
-            action("Request pairing approval",v->requestPairing()),pairStatus);
-        tokenInput=edit("Paste one-time approval token",256);
-        addCard(page,"2. Connect after owner approval",tokenInput,
-            action("Save token and connect",v->connectWithToken()),
+        addCard(page,"1. Enter the dashboard code",codeInput,
+            action("Connect AirLink",v->requestPairing()),pairStatus,
             action("Disconnect this phone",v->disconnectDevice()));
 
         locationStatus=label("",13,false);
