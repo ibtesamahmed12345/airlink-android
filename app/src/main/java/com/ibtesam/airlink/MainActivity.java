@@ -30,6 +30,7 @@ import android.graphics.Typeface;
 import android.graphics.Color;
 
 import org.json.JSONObject;
+import org.json.JSONArray;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -38,6 +39,12 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.List;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -61,6 +68,7 @@ public class MainActivity extends Activity {
         @Override public void run() {
             if (shareLocation && hasLocationPermission()) startLocationUpdates();
             sendHeartbeat();
+            if (prefs.getBoolean("share_screen_time", false)) syncDailyUsage();
             handler.postDelayed(this, 60000);
         }
     };
@@ -122,7 +130,9 @@ public class MainActivity extends Activity {
 
         usageStatus=label("",13,false);
         addCard(page,"Screen time and app usage",usageStatus,
-            action("Open usage access settings",v->startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))));
+            action("Open usage access settings",v->startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))),
+            action("Share daily screen time with owner",v->enableUsageSharing()),
+            action("Stop screen-time sharing",v->disableUsageSharing()));
 
         TextView notificationStatus=label("Optional: after you enable Android Notification Access, newly posted notifications may be shared with your AirLink dashboard. This can expose private message previews. Disable access in Android Settings to stop.",13,false);
         addCard(page,"Notification access",notificationStatus,
@@ -235,11 +245,56 @@ public class MainActivity extends Activity {
     private boolean hasUsageAccess() {
         AppOpsManager a=(AppOpsManager)getSystemService(Context.APP_OPS_SERVICE);return a!=null&&a.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS,android.os.Process.myUid(),getPackageName())==AppOpsManager.MODE_ALLOWED;
     }
+    private long todayStartMillis() {
+        java.util.Calendar cal=java.util.Calendar.getInstance();
+        cal.set(java.util.Calendar.HOUR_OF_DAY,0);cal.set(java.util.Calendar.MINUTE,0);
+        cal.set(java.util.Calendar.SECOND,0);cal.set(java.util.Calendar.MILLISECOND,0);
+        return cal.getTimeInMillis();
+    }
     private String getTodayUsage() {
         UsageStatsManager m=(UsageStatsManager)getSystemService(USAGE_STATS_SERVICE);if(m==null)return "Usage unavailable.";
-        long now=System.currentTimeMillis();Map<String,android.app.usage.UsageStats> s=m.queryAndAggregateUsageStats(now-86400000L,now);long total=0;
+        long now=System.currentTimeMillis();Map<String,android.app.usage.UsageStats> s=m.queryAndAggregateUsageStats(todayStartMillis(),now);long total=0;
         if(s!=null)for(android.app.usage.UsageStats x:s.values())total+=x.getTotalTimeInForeground();
-        long mins=total/60000;return "Last 24 hours: "+(mins/60)+"h "+(mins%60)+"m foreground use on this phone.";
+        long mins=Math.min(1440,total/60000);return "Today: "+(mins/60)+"h "+(mins%60)+"m foreground use. Sharing: "+(prefs.getBoolean("share_screen_time",false)?"ON":"OFF")+".";
+    }
+    private void enableUsageSharing() {
+        if(prefs.getString("device_token","").isEmpty()){usageStatus.setText("Pair and connect this phone first.");return;}
+        if(!hasUsageAccess()){usageStatus.setText("First open Usage Access settings and allow AirLink.");startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));return;}
+        prefs.edit().putBoolean("share_screen_time",true).apply();
+        usageStatus.setText("Daily screen-time sharing ON. App usage is sent to the owner dashboard while AirLink is open. Tap Stop to revoke.");
+        syncDailyUsage();
+    }
+    private void disableUsageSharing() {
+        prefs.edit().putBoolean("share_screen_time",false).apply();
+        if(usageStatus!=null)usageStatus.setText("Screen-time sharing OFF. No more usage reports will be sent.");
+    }
+    private void syncDailyUsage() {
+        final String token=prefs.getString("device_token","");
+        if(token.isEmpty()||!prefs.getBoolean("share_screen_time",false)||!hasUsageAccess())return;
+        final long start=todayStartMillis(), now=System.currentTimeMillis();
+        network.execute(()->{try{
+            UsageStatsManager manager=(UsageStatsManager)getSystemService(USAGE_STATS_SERVICE);
+            if(manager==null)return;
+            Map<String,android.app.usage.UsageStats> stats=manager.queryAndAggregateUsageStats(start,now);
+            long totalMs=0;List<android.app.usage.UsageStats> sorted=new ArrayList<>();
+            if(stats!=null)for(android.app.usage.UsageStats item:stats.values()){
+                if(item.getTotalTimeInForeground()>0){totalMs+=item.getTotalTimeInForeground();sorted.add(item);}
+            }
+            Collections.sort(sorted,(a,b)->Long.compare(b.getTotalTimeInForeground(),a.getTotalTimeInForeground()));
+            JSONArray apps=new JSONArray();int count=0;
+            for(android.app.usage.UsageStats item:sorted){
+                if(count++>=50)break;
+                String pkg=item.getPackageName(), appName=pkg;
+                try{appName=getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(pkg,0)).toString();}catch(Exception ignored){}
+                JSONObject app=new JSONObject();app.put("packageName",pkg);app.put("appName",appName);
+                app.put("minutes",Math.min(1440,item.getTotalTimeInForeground()/60000));apps.put(app);
+            }
+            JSONObject payload=new JSONObject();
+            payload.put("usageDate",new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(new Date(start)));
+            payload.put("totalForegroundMinutes",Math.min(1440,totalMs/60000));payload.put("appUsage",apps);
+            postJson("device/usage",payload,token);
+            runOnUiThread(()->{if(usageStatus!=null)usageStatus.setText(getTodayUsage()+" • Synced to owner dashboard.");});
+        }catch(Exception e){runOnUiThread(()->{if(usageStatus!=null)usageStatus.setText("Usage sync issue: "+e.getMessage());});}});
     }
     private void refreshStatus() {
         if(locationStatus!=null)locationStatus.setText(hasLocationPermission()?"Location permission granted. Sharing is "+(shareLocation?"ON":"OFF")+".":"Location permission not granted.");
@@ -259,7 +314,7 @@ public class MainActivity extends Activity {
         if(r==PHOTO_REQUEST&&result==RESULT_OK&&data!=null){Uri u=data.getData();if(u!=null){photoStatus.setText("A photo was selected locally. Upload/transfer is not implemented yet.");}}
         else if(r==SCREEN_SHARE_REQUEST&&screenStatus!=null)screenStatus.setText(result==RESULT_OK?"Android approved screen capture. Remote live streaming is not implemented yet.":"Screen sharing not approved; sharing remains off.");
     }
-    @Override protected void onResume(){super.onResume();if(webView!=null)webView.onResume();if(!prefs.getString("device_token","").isEmpty()){sendHeartbeat();handler.removeCallbacks(heartbeatLoop);handler.postDelayed(heartbeatLoop,60000);}}
+    @Override protected void onResume(){super.onResume();if(webView!=null)webView.onResume();refreshStatus();if(!prefs.getString("device_token","").isEmpty()){sendHeartbeat();if(prefs.getBoolean("share_screen_time",false))syncDailyUsage();handler.removeCallbacks(heartbeatLoop);handler.postDelayed(heartbeatLoop,60000);}}
     @Override protected void onPause(){if(webView!=null)webView.onPause();handler.removeCallbacks(heartbeatLoop);if(locationManager!=null)try{locationManager.removeUpdates(locationListener);}catch(SecurityException ignored){}super.onPause();}
     @Override public void onBackPressed(){if(webView!=null&&webView.canGoBack())webView.goBack();else super.onBackPressed();}
     @Override protected void onDestroy(){handler.removeCallbacks(heartbeatLoop);if(webView!=null)webView.destroy();network.shutdown();super.onDestroy();}
