@@ -167,15 +167,22 @@ public class MainActivity extends Activity {
     }
     private void requestPairing() {
         String code=codeInput.getText().toString().replaceAll("\\D","");
-        if(code.length()!=8){pairStatus.setText("Please enter the 8-digit code.");return;}
-        pairStatus.setText("Sending pairing request…");
+        if(code.length()!=8){pairStatus.setText("Please enter the 8-digit dashboard code.");return;}
+        pairStatus.setText("Connecting securely…");
         network.execute(()->{try{
             JSONObject b=new JSONObject();b.put("code",code);b.put("deviceName",android.os.Build.MODEL);
             b.put("deviceModel",android.os.Build.MODEL);b.put("osVersion",android.os.Build.VERSION.RELEASE);
             JSONObject result=postJson("pairing/claim",b,null);
-            runOnUiThread(()->pairStatus.setText("Request sent. Approve this phone in the owner dashboard, then paste the one-time token above."));
+            String token=result.getString("accessToken");
+            prefs.edit().putString("device_token",token).apply();
+            runOnUiThread(()->{
+                codeInput.setVisibility(View.GONE);
+                pairStatus.setText("Connected to your AirLink dashboard. Complete the optional permissions below.");
+                sendHeartbeat();handler.removeCallbacks(heartbeatLoop);handler.post(heartbeatLoop);
+            });
         }catch(Exception e){runOnUiThread(()->pairStatus.setText("Pairing failed: "+e.getMessage()));}});
     }
+    private void connectWithToken() { }
     private void connectWithToken() {
         String token=tokenInput.getText().toString().trim();
         if(token.length()<32){pairStatus.setText("Paste the one-time token shown after owner approval.");return;}
