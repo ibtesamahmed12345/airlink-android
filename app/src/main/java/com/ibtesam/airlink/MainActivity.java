@@ -111,7 +111,7 @@ public class MainActivity extends Activity {
         page.setPadding(dp(16),dp(14),dp(16),dp(18)); scroll.addView(page);
         page.addView(label("AirLink",26,true));
         page.addView(label("Permission-based Android companion",14,false));
-        page.addView(label("Pair this phone with your AirLink owner dashboard. The phone user controls every permission and can disconnect at any time.",14,false));
+        page.addView(label("Enter the one-time code shown under the QR code on your owner dashboard. The phone user controls every permission and can disconnect at any time.",14,false));
 
         codeInput=edit("Enter 8-digit dashboard code",8);
         codeInput.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
@@ -179,14 +179,6 @@ public class MainActivity extends Activity {
                 sendHeartbeat();handler.removeCallbacks(heartbeatLoop);handler.post(heartbeatLoop);
             });
         }catch(Exception e){runOnUiThread(()->pairStatus.setText("Pairing failed: "+e.getMessage()));}});
-    }
-    private void connectWithToken() { }
-    private void connectWithToken() {
-        String token=tokenInput.getText().toString().trim();
-        if(token.length()<32){pairStatus.setText("Paste the one-time token shown after owner approval.");return;}
-        prefs.edit().putString("device_token",token).apply();
-        pairStatus.setText("Connecting…"); sendHeartbeat();
-        handler.removeCallbacks(heartbeatLoop);handler.post(heartbeatLoop);
     }
     private void disconnectDevice() {
         handler.removeCallbacks(heartbeatLoop); stopLocationSharing();
