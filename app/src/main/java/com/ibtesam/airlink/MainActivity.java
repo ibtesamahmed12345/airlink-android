@@ -123,9 +123,9 @@ public class MainActivity extends Activity {
         addCard(page,"Screen time and app usage",usageStatus,
             action("Open usage access settings",v->startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))));
 
-        TextView notificationStatus=label("Notification sync is not enabled in this build. No notifications are read or sent.",13,false);
+        TextView notificationStatus=label("Optional: after you enable Android Notification Access, newly posted notifications may be shared with your AirLink dashboard. This can expose private message previews. Disable access in Android Settings to stop.",13,false);
         addCard(page,"Notification access",notificationStatus,
-            action("Open notification access settings",v->startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))));
+            action("Enable notification sync in Android Settings",v->startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")))));
 
         photoStatus=label("No photo selected.",13,false);
         addCard(page,"Selected photos",photoStatus,action("Choose a photo",v->choosePhoto()));
