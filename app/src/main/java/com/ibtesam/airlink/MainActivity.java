@@ -58,7 +58,7 @@ public class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
     private EditText codeInput;
-    private TextView pairStatus, locationStatus, usageStatus, photoStatus, screenStatus;
+    private TextView pairStatus, locationStatus, usageStatus, photoStatus, screenStatus, notificationStatus;
     private WebView webView;
     private boolean shareLocation = false;
     private Location lastLocation;
@@ -132,9 +132,11 @@ public class MainActivity extends Activity {
             action("Share daily screen time with owner",v->enableUsageSharing()),
             action("Stop screen-time sharing",v->disableUsageSharing()));
 
-        TextView notificationStatus=label("Optional: after you enable Android Notification Access, newly posted notifications may be shared with your AirLink dashboard. This can expose private message previews. Disable access in Android Settings to stop.",13,false);
-        addCard(page,"Notification access",notificationStatus,
-            action("Enable notification sync in Android Settings",v->startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))));
+        notificationStatus=label("OFF. Notifications are not shared until you enable Android access and then turn sharing on here.",13,false);
+        addCard(page,"Notification access (optional)",notificationStatus,
+            action("Open Android notification access settings",v->startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))),
+            action("Start notification sharing",v->enableNotificationSharing()),
+            action("Stop notification sharing",v->disableNotificationSharing()));
 
         photoStatus=label("No photo selected.",13,false);
         addCard(page,"Selected photos",photoStatus,action("Choose a photo",v->choosePhoto()));
@@ -239,6 +241,20 @@ public class MainActivity extends Activity {
     private final LocationListener locationListener=new LocationListener(){
         @Override public void onLocationChanged(Location location){lastLocation=location;sendHeartbeat();if(locationStatus!=null)locationStatus.setText("Location sharing ON • updated "+java.text.DateFormat.getTimeInstance().format(new java.util.Date()));}
     };
+    private boolean hasNotificationAccess() {
+        String enabled=Settings.Secure.getString(getContentResolver(),"enabled_notification_listeners");
+        return enabled!=null && enabled.contains(getPackageName()+"/"+NotificationSyncService.class.getName());
+    }
+    private void enableNotificationSharing() {
+        if(prefs.getString("device_token","").isEmpty()){notificationStatus.setText("Pair this phone first.");return;}
+        if(!hasNotificationAccess()){notificationStatus.setText("First enable AirLink in Android Notification Access settings.");startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));return;}
+        prefs.edit().putBoolean("share_notifications",true).apply();
+        notificationStatus.setText("ON. New notifications may include private message previews. Tap Stop to turn sharing off.");
+    }
+    private void disableNotificationSharing() {
+        prefs.edit().putBoolean("share_notifications",false).apply();
+        notificationStatus.setText("OFF. New notifications will not be uploaded by AirLink.");
+    }
     private boolean hasUsageAccess() {
         AppOpsManager a=(AppOpsManager)getSystemService(Context.APP_OPS_SERVICE);return a!=null&&a.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS,android.os.Process.myUid(),getPackageName())==AppOpsManager.MODE_ALLOWED;
     }
@@ -296,6 +312,7 @@ public class MainActivity extends Activity {
     private void refreshStatus() {
         if(locationStatus!=null)locationStatus.setText(hasLocationPermission()?"Location permission granted. Sharing is "+(shareLocation?"ON":"OFF")+".":"Location permission not granted.");
         if(usageStatus!=null)usageStatus.setText(hasUsageAccess()?getTodayUsage():"Usage access is off. Enable it to view on-device usage.");
+        if(notificationStatus!=null)notificationStatus.setText("Android access: "+(hasNotificationAccess()?"Granted":"Not granted")+" • Sharing: "+(prefs.getBoolean("share_notifications",false)?"ON":"OFF"));
     }
     private void choosePhoto() {
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("image/*");i.addCategory(Intent.CATEGORY_OPENABLE);
