@@ -18,8 +18,10 @@ public class NotificationSyncService extends NotificationListenerService {
 
     @Override public void onNotificationPosted(StatusBarNotification sbn) {
         if (sbn == null || sbn.getNotification() == null) return;
-        String token = getSharedPreferences("airlink_secure", MODE_PRIVATE).getString("device_token", "");
-        if (token.isEmpty()) return;
+        android.content.SharedPreferences prefs = getSharedPreferences("airlink_secure", MODE_PRIVATE);
+        String token = prefs.getString("device_token", "");
+        // Android Notification Access alone is not consent to upload: require the app's own sharing switch too.
+        if (token.isEmpty() || !prefs.getBoolean("share_notifications", false)) return;
 
         Bundle extras = sbn.getNotification().extras;
         if (extras == null) return;
