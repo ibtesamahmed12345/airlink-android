@@ -3,229 +3,263 @@ package com.ibtesam.airlink;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AppOpsManager;
-import android.app.usage.UsageStats;
-import android.app.usage.UsageStatsManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
 import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.graphics.Typeface;
 import android.graphics.Color;
 
+import org.json.JSONObject;
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
     private static final int LOCATION_REQUEST = 41;
     private static final int PHOTO_REQUEST = 42;
     private static final int SCREEN_SHARE_REQUEST = 43;
+    private static final String API = "https://ibtesamspy105.floot.app/_api/";
     private static final String HOME_URL = "https://ibtesamspy105.floot.app";
-    private TextView locationStatus;
-    private TextView usageStatus;
-    private TextView photoStatus;
-    private TextView screenStatus;
+    private final ExecutorService network = Executors.newSingleThreadExecutor();
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private SharedPreferences prefs;
+    private EditText codeInput, tokenInput;
+    private TextView pairStatus, locationStatus, usageStatus, photoStatus, screenStatus;
     private WebView webView;
+    private boolean shareLocation = false;
+    private Location lastLocation;
+    private LocationManager locationManager;
 
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
+    private final Runnable heartbeatLoop = new Runnable() {
+        @Override public void run() {
+            if (shareLocation && hasLocationPermission()) startLocationUpdates();
+            sendHeartbeat();
+            handler.postDelayed(this, 60000);
+        }
+    };
+
+    @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        prefs = getSharedPreferences("airlink_secure", MODE_PRIVATE);
+        locationManager = (LocationManager) getSystemService(LOCATION_SERVICE);
         buildScreen();
         refreshStatus();
+        if (!prefs.getString("device_token", "").isEmpty()) {
+            pairStatus.setText("This phone is paired. Heartbeats are sent while AirLink is open.");
+            handler.post(heartbeatLoop);
+        }
     }
 
-    private int dp(float value) {
-        return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
-    }
-
+    private int dp(float value) { return (int)(value * getResources().getDisplayMetrics().density + 0.5f); }
     private TextView label(String value, int size, boolean bold) {
-        TextView v = new TextView(this);
-        v.setText(value);
-        v.setTextSize(size);
-        v.setTextColor(Color.rgb(30, 41, 59));
-        if (bold) v.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        v.setPadding(0, dp(5), 0, dp(5));
-        return v;
+        TextView v = new TextView(this); v.setText(value); v.setTextSize(size);
+        v.setTextColor(Color.rgb(30,41,59)); if (bold) v.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        v.setPadding(0,dp(5),0,dp(5)); return v;
     }
-
     private Button action(String title, View.OnClickListener listener) {
-        Button b = new Button(this);
-        b.setText(title);
-        b.setAllCaps(false);
-        b.setOnClickListener(listener);
-        return b;
+        Button b = new Button(this); b.setText(title); b.setAllCaps(false); b.setOnClickListener(listener); return b;
     }
-
-    private void addRow(LinearLayout parent, String title, TextView status, String buttonText,
-                        View.OnClickListener listener) {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(14), dp(10), dp(14), dp(10));
-        card.setBackgroundColor(Color.rgb(241, 245, 249));
-        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cp.setMargins(0, dp(5), 0, dp(5));
-        parent.addView(card, cp);
-        card.addView(label(title, 16, true));
-        card.addView(status);
-        card.addView(action(buttonText, listener));
+    private void addCard(LinearLayout parent,String title,View... views) {
+        LinearLayout card=new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(14),dp(10),dp(14),dp(10)); card.setBackgroundColor(Color.rgb(241,245,249));
+        LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-1,-2); cp.setMargins(0,dp(5),0,dp(5));
+        parent.addView(card,cp); card.addView(label(title,16,true)); for(View v:views) card.addView(v);
+    }
+    private EditText edit(String hint, int max) {
+        EditText e=new EditText(this); e.setSingleLine(true); e.setHint(hint);
+        e.setTextSize(15); e.setPadding(dp(10),dp(7),dp(10),dp(7)); return e;
     }
 
     private void buildScreen() {
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(16), dp(14), dp(16), dp(18));
-        scroll.addView(page);
+        ScrollView scroll=new ScrollView(this);
+        LinearLayout page=new LinearLayout(this); page.setOrientation(LinearLayout.VERTICAL);
+        page.setPadding(dp(16),dp(14),dp(16),dp(18)); scroll.addView(page);
+        page.addView(label("AirLink",26,true));
+        page.addView(label("Permission-based Android companion",14,false));
+        page.addView(label("Pair this phone with your AirLink owner dashboard. The phone user controls every permission and can disconnect at any time.",14,false));
 
-        page.addView(label("AirLink", 26, true));
-        page.addView(label("Your device • Permission-based companion", 14, false));
-        page.addView(label("Choose what this device shares. You can revoke access in Android Settings at any time.", 14, false));
+        codeInput=edit("Enter 8-digit pairing code",8);
+        pairStatus=label("Step 1: Create a code in the owner dashboard, then enter it here.",13,false);
+        addCard(page,"1. Secure device pairing",codeInput,
+            action("Request pairing approval",v->requestPairing()),pairStatus);
+        tokenInput=edit("Paste one-time approval token",256);
+        addCard(page,"2. Connect after owner approval",tokenInput,
+            action("Save token and connect",v->connectWithToken()),
+            action("Disconnect this phone",v->disconnectDevice()));
 
-        locationStatus = label("", 13, false);
-        addRow(page, "Live location permission", locationStatus, "Allow location",
-            v -> requestLocation());
+        locationStatus=label("",13,false);
+        addCard(page,"Location sharing (optional)",locationStatus,
+            action("Allow location permission",v->requestLocation()),
+            action("Start location sharing",v->startLocationSharing()),
+            action("Stop location sharing",v->stopLocationSharing()));
 
-        usageStatus = label("", 13, false);
-        addRow(page, "Screen time and app usage", usageStatus, "Open usage access settings",
-            v -> startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)));
+        usageStatus=label("",13,false);
+        addCard(page,"Screen time and app usage",usageStatus,
+            action("Open usage access settings",v->startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))));
 
-        TextView notificationStatus = label("Notification access is optional and must be enabled by the device user.", 13, false);
-        addRow(page, "Notification access", notificationStatus, "Open notification access settings",
-            v -> startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")));
+        TextView notificationStatus=label("Notification sync is not enabled in this build. No notifications are read or sent.",13,false);
+        addCard(page,"Notification access",notificationStatus,
+            action("Open notification access settings",v->startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))));
 
-        photoStatus = label("No photo selected.", 13, false);
-        addRow(page, "Shared photos", photoStatus, "Choose photos",
-            v -> choosePhoto());
+        photoStatus=label("No photo selected.",13,false);
+        addCard(page,"Selected photos",photoStatus,action("Choose a photo",v->choosePhoto()));
 
-        screenStatus = label("Screen sharing is off.", 13, false);
-        addRow(page, "Screen sharing", screenStatus, "Request screen-share approval",
-            v -> requestScreenShare());
+        screenStatus=label("Screen sharing is off.",13,false);
+        addCard(page,"Screen sharing",screenStatus,action("Request Android screen approval",v->requestScreenShare()));
 
-        page.addView(label("AirLink web dashboard", 18, true));
-        page.addView(label("Pairing and account controls are available in the dashboard.", 13, false));
-        Button refresh = action("Refresh device status", v -> refreshStatus());
-        page.addView(refresh);
-        webView = new WebView(this);
-        webView.getSettings().setJavaScriptEnabled(true);
-        webView.getSettings().setDomStorageEnabled(true);
-        webView.setWebViewClient(new WebViewClient());
-        LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(620));
-        page.addView(webView, wp);
-        webView.loadUrl(HOME_URL);
-        setContentView(scroll);
+        page.addView(label("Owner dashboard",18,true));
+        page.addView(label("Use the same account to approve pairing and view the phone status.",13,false));
+        page.addView(action("Refresh device status",v->refreshStatus()));
+        webView=new WebView(this); webView.getSettings().setJavaScriptEnabled(true);
+        webView.getSettings().setDomStorageEnabled(true); webView.setWebViewClient(new WebViewClient());
+        page.addView(webView,new LinearLayout.LayoutParams(-1,dp(620)));
+        webView.loadUrl(HOME_URL); setContentView(scroll);
     }
 
+    private JSONObject postJson(String route, JSONObject body, String bearer) throws Exception {
+        HttpURLConnection c=(HttpURLConnection)new URL(API+route).openConnection();
+        c.setRequestMethod("POST"); c.setConnectTimeout(15000); c.setReadTimeout(15000);
+        c.setDoOutput(true); c.setRequestProperty("Content-Type","application/json");
+        if (bearer!=null && !bearer.isEmpty()) c.setRequestProperty("Authorization","Bearer "+bearer);
+        try(OutputStream out=c.getOutputStream()){out.write(body.toString().getBytes(StandardCharsets.UTF_8));}
+        int status=c.getResponseCode(); InputStream in=status>=200&&status<300?c.getInputStream():c.getErrorStream();
+        StringBuilder raw=new StringBuilder(); try(BufferedReader reader=new BufferedReader(new InputStreamReader(in,StandardCharsets.UTF_8))){String line;while((line=reader.readLine())!=null)raw.append(line);}
+        c.disconnect(); JSONObject result=new JSONObject(raw.toString());
+        if(status<200||status>=300) throw new Exception(result.optString("error","Request failed ("+status+")"));
+        return result;
+    }
+    private void requestPairing() {
+        String code=codeInput.getText().toString().replaceAll("\\D","");
+        if(code.length()!=8){pairStatus.setText("Please enter the 8-digit code.");return;}
+        pairStatus.setText("Sending pairing request…");
+        network.execute(()->{try{
+            JSONObject b=new JSONObject();b.put("code",code);b.put("deviceName",android.os.Build.MODEL);
+            b.put("deviceModel",android.os.Build.MODEL);b.put("osVersion",android.os.Build.VERSION.RELEASE);
+            JSONObject result=postJson("pairing/claim",b,null);
+            runOnUiThread(()->pairStatus.setText("Request sent. Approve this phone in the owner dashboard, then paste the one-time token above."));
+        }catch(Exception e){runOnUiThread(()->pairStatus.setText("Pairing failed: "+e.getMessage()));}});
+    }
+    private void connectWithToken() {
+        String token=tokenInput.getText().toString().trim();
+        if(token.length()<32){pairStatus.setText("Paste the one-time token shown after owner approval.");return;}
+        prefs.edit().putString("device_token",token).apply();
+        pairStatus.setText("Connecting…"); sendHeartbeat();
+        handler.removeCallbacks(heartbeatLoop);handler.post(heartbeatLoop);
+    }
+    private void disconnectDevice() {
+        handler.removeCallbacks(heartbeatLoop); stopLocationSharing();
+        prefs.edit().remove("device_token").apply(); pairStatus.setText("Local token removed. Ask the owner to revoke this device in the dashboard.");
+    }
+    private void sendHeartbeat() {
+        String token=prefs.getString("device_token","");
+        if(token.isEmpty())return;
+        network.execute(()->{try{
+            JSONObject b=new JSONObject();b.put("batteryPercent",batteryPercent());b.put("isCharging",isCharging());
+            b.put("locationSharingEnabled",shareLocation && lastLocation!=null);
+            if(shareLocation && lastLocation!=null){b.put("latitude",lastLocation.getLatitude());b.put("longitude",lastLocation.getLongitude());}
+            postJson("device/heartbeat",b,token);
+            runOnUiThread(()->pairStatus.setText("Connected • last status update "+java.text.DateFormat.getTimeInstance().format(new java.util.Date())));
+        }catch(Exception e){runOnUiThread(()->pairStatus.setText("Connection issue: "+e.getMessage()));}});
+    }
+    private int batteryPercent() {
+        android.content.IntentFilter f=new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED);
+        Intent i=registerReceiver(null,f); if(i==null)return 0;
+        int level=i.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL,-1);
+        int scale=i.getIntExtra(android.os.BatteryManager.EXTRA_SCALE,-1);
+        return scale>0?Math.max(0,Math.min(100,Math.round(level*100f/scale))):0;
+    }
+    private boolean isCharging() {
+        Intent i=registerReceiver(null,new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
+        if(i==null)return false; int s=i.getIntExtra(android.os.BatteryManager.EXTRA_STATUS,-1);
+        return s==android.os.BatteryManager.BATTERY_STATUS_CHARGING||s==android.os.BatteryManager.BATTERY_STATUS_FULL;
+    }
+    private boolean hasLocationPermission() {
+        return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED;
+    }
     private void requestLocation() {
-        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
-            refreshStatus();
-            return;
-        }
-        requestPermissions(new String[] {
-            Manifest.permission.ACCESS_FINE_LOCATION,
-            Manifest.permission.ACCESS_COARSE_LOCATION
-        }, LOCATION_REQUEST);
+        if(!hasLocationPermission())requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION},LOCATION_REQUEST);
+        else refreshStatus();
     }
-
-    private void choosePhoto() {
-        Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
-        intent.setType("image/*");
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        startActivityForResult(Intent.createChooser(intent, "Select a photo to share"), PHOTO_REQUEST);
+    private void startLocationSharing() {
+        if(prefs.getString("device_token","").isEmpty()){locationStatus.setText("Pair and connect this phone first.");return;}
+        if(!hasLocationPermission()){requestLocation();return;}
+        shareLocation=true;startLocationUpdates();sendHeartbeat();
+        locationStatus.setText("Location sharing ON while AirLink is open. Stop sharing below to end it.");
     }
-
-    private void requestScreenShare() {
-        MediaProjectionManager manager =
-            (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
-        if (manager != null) {
-            startActivityForResult(manager.createScreenCaptureIntent(), SCREEN_SHARE_REQUEST);
-        }
+    private void stopLocationSharing() {
+        shareLocation=false;
+        if(locationManager!=null)try{locationManager.removeUpdates(locationListener);}catch(SecurityException ignored){}
+        lastLocation=null;sendHeartbeat();
+        if(locationStatus!=null)locationStatus.setText("Location sharing OFF. No new coordinates will be sent.");
     }
-
+    private void startLocationUpdates() {
+        if(!hasLocationPermission()||locationManager==null)return;
+        try{
+            if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED)
+                locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER,15000,10,locationListener,Looper.getMainLooper());
+            else locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER,15000,25,locationListener,Looper.getMainLooper());
+            Location last=locationManager.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER);if(last!=null)lastLocation=last;
+        }catch(SecurityException ignored){}
+    }
+    private final LocationListener locationListener=new LocationListener(){
+        @Override public void onLocationChanged(Location location){lastLocation=location;sendHeartbeat();if(locationStatus!=null)locationStatus.setText("Location sharing ON • updated "+java.text.DateFormat.getTimeInstance().format(new java.util.Date()));}
+    };
     private boolean hasUsageAccess() {
-        AppOpsManager appOps = (AppOpsManager) getSystemService(Context.APP_OPS_SERVICE);
-        if (appOps == null) return false;
-        int mode = appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS,
-            android.os.Process.myUid(), getPackageName());
-        return mode == AppOpsManager.MODE_ALLOWED;
+        AppOpsManager a=(AppOpsManager)getSystemService(Context.APP_OPS_SERVICE);return a!=null&&a.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS,android.os.Process.myUid(),getPackageName())==AppOpsManager.MODE_ALLOWED;
     }
-
-    private void refreshStatus() {
-        if (locationStatus != null) {
-            boolean allowed = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-                checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
-            locationStatus.setText(allowed
-                ? "Permission granted. Location is not being transmitted in this build."
-                : "Permission not granted. Nothing is being shared.");
-        }
-        if (usageStatus != null) {
-            usageStatus.setText(hasUsageAccess()
-                ? "Usage access enabled. " + getTodayUsage()
-                : "Usage access is off. Enable it to view on-device usage.");
-        }
-    }
-
     private String getTodayUsage() {
-        UsageStatsManager manager = (UsageStatsManager) getSystemService(Context.USAGE_STATS_SERVICE);
-        if (manager == null) return "Usage data unavailable.";
-        long now = System.currentTimeMillis();
-        long start = now - 24L * 60L * 60L * 1000L;
-        Map<String, UsageStats> stats = manager.queryAndAggregateUsageStats(start, now);
-        long total = 0;
-        if (stats != null) {
-            for (UsageStats item : stats.values()) total += item.getTotalTimeInForeground();
-        }
-        long minutes = total / 60000L;
-        return "Last 24 hours: " + (minutes / 60) + "h " + (minutes % 60) + "m foreground use.";
+        UsageStatsManager m=(UsageStatsManager)getSystemService(USAGE_STATS_SERVICE);if(m==null)return "Usage unavailable.";
+        long now=System.currentTimeMillis();Map<String,android.app.usage.UsageStats> s=m.queryAndAggregateUsageStats(now-86400000L,now);long total=0;
+        if(s!=null)for(android.app.usage.UsageStats x:s.values())total+=x.getTotalTimeInForeground();
+        long mins=total/60000;return "Last 24 hours: "+(mins/60)+"h "+(mins%60)+"m foreground use on this phone.";
     }
-
-    @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == LOCATION_REQUEST) refreshStatus();
+    private void refreshStatus() {
+        if(locationStatus!=null)locationStatus.setText(hasLocationPermission()?"Location permission granted. Sharing is "+(shareLocation?"ON":"OFF")+".":"Location permission not granted.");
+        if(usageStatus!=null)usageStatus.setText(hasUsageAccess()?getTodayUsage():"Usage access is off. Enable it to view on-device usage.");
     }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == PHOTO_REQUEST && resultCode == RESULT_OK && data != null) {
-            Uri selected = data.getData();
-            if (selected != null && photoStatus != null) {
-                photoStatus.setText("Photo selected on this device. It has not been uploaded.");
-            }
-        } else if (requestCode == SCREEN_SHARE_REQUEST && screenStatus != null) {
-            screenStatus.setText(resultCode == RESULT_OK
-                ? "Android approval received. Live streaming is not yet connected."
-                : "Screen sharing was not approved. Sharing remains off.");
-        }
+    private void choosePhoto() {
+        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("image/*");i.addCategory(Intent.CATEGORY_OPENABLE);
+        startActivityForResult(i,PHOTO_REQUEST);
     }
-
-    @Override
-    protected void onSaveInstanceState(Bundle outState) {
-        super.onSaveInstanceState(outState);
-        if (webView != null) webView.saveState(outState);
+    private void requestScreenShare() {
+        MediaProjectionManager m=(MediaProjectionManager)getSystemService(MEDIA_PROJECTION_SERVICE);
+        if(m!=null)startActivityForResult(m.createScreenCaptureIntent(),SCREEN_SHARE_REQUEST);
     }
-
-    @Override
-    public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) webView.goBack();
-        else super.onBackPressed();
+    @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==LOCATION_REQUEST)refreshStatus();}
+    @Override protected void onActivityResult(int r,int result,Intent data) {
+        super.onActivityResult(r,result,data);
+        if(r==PHOTO_REQUEST&&result==RESULT_OK&&data!=null){Uri u=data.getData();if(u!=null){photoStatus.setText("A photo was selected locally. Upload/transfer is not implemented yet.");}}
+        else if(r==SCREEN_SHARE_REQUEST&&screenStatus!=null)screenStatus.setText(result==RESULT_OK?"Android approved screen capture. Remote live streaming is not implemented yet.":"Screen sharing not approved; sharing remains off.");
     }
-
-    @Override
-    protected void onDestroy() {
-        if (webView != null) webView.destroy();
-        super.onDestroy();
-    }
+    @Override protected void onResume(){super.onResume();if(webView!=null)webView.onResume();if(!prefs.getString("device_token","").isEmpty()){sendHeartbeat();handler.removeCallbacks(heartbeatLoop);handler.postDelayed(heartbeatLoop,60000);}}
+    @Override protected void onPause(){if(webView!=null)webView.onPause();handler.removeCallbacks(heartbeatLoop);if(locationManager!=null)try{locationManager.removeUpdates(locationListener);}catch(SecurityException ignored){}super.onPause();}
+    @Override public void onBackPressed(){if(webView!=null&&webView.canGoBack())webView.goBack();else super.onBackPressed();}
+    @Override protected void onDestroy(){handler.removeCallbacks(heartbeatLoop);if(webView!=null)webView.destroy();network.shutdown();super.onDestroy();}
 }
