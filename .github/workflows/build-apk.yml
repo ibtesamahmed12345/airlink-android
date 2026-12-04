@@ -1,4 +1,5 @@
 name: Build AirLink APK
+# Rebuild after explicit notification-consent controls update
 
 on:
   workflow_dispatch:
