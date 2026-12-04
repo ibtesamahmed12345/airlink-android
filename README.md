@@ -20,4 +20,6 @@ GitHub Actions builds a debug APK when code is pushed to `main`, or when the wor
 
 ## Current scope
 
-This first build is a WebView wrapper for the existing dashboard. It does not implement native background monitoring, remote camera/microphone access, screen capture, or device administration. Any future sensitive device features must use Android's supported permission flows, clear on-device indicators, and the device user's approval.
+The Android companion pairs with the owner dashboard and sends device heartbeats while the app is open. Optional location sharing requires location permission and an on-device Start action. Optional daily screen-time/app-usage sync requires the phone user to enable Android Usage Access and then tap “Share daily screen time with owner”; it uploads today's foreground-use totals and app names while AirLink is open. The phone user can tap Stop screen-time sharing at any time. Notification previews are separately opt-in through Android Notification Access.
+
+Remote camera/microphone streaming, live screen streaming, background monitoring, file transfer, and device administration are not implemented. Any future sensitive device features must use Android's supported permission flows, clear on-device indicators, and the device user's approval.
