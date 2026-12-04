@@ -112,6 +112,10 @@ public class MainActivity extends Activity {
         page.addView(label("AirLink",26,true));
         page.addView(label("Permission-based Android companion",14,false));
         page.addView(label("Enter the one-time code shown under the QR code on your owner dashboard. The phone user controls every permission and can disconnect at any time.",14,false));
+        
+        TextView privacyStatus=label("Privacy status: all optional sharing starts OFF. Each feature needs its own permission and Start action.",13,true);
+        addCard(page,"Privacy center",privacyStatus,
+            action("Stop ALL sharing now",v->stopAllSharing()));
 
         codeInput=edit("Enter 8-digit dashboard code",8);
         codeInput.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
@@ -182,6 +186,17 @@ public class MainActivity extends Activity {
             });
         }catch(Exception e){runOnUiThread(()->pairStatus.setText("Pairing failed: "+e.getMessage()));}});
     }
+    private void stopAllSharing() {
+        stopLocationSharing();
+        disableUsageSharing();
+        disableNotificationSharing();
+        // Camera, microphone and remote screen streaming are not active/implemented in this build.
+        if (screenStatus != null) screenStatus.setText("Screen sharing OFF. No screen stream is running.");
+        if (photoStatus != null) photoStatus.setText("No photo transfer is active. Selected photos remain local.");
+        refreshStatus();
+        if (pairStatus != null) pairStatus.setText("All supported sharing switches are OFF. Device remains paired.");
+    }
+
     private void disconnectDevice() {
         handler.removeCallbacks(heartbeatLoop); stopLocationSharing();
         prefs.edit().remove("device_token").apply(); pairStatus.setText("Local token removed. Ask the owner to revoke this device in the dashboard.");
