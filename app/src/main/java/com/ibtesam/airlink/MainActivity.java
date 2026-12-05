@@ -159,18 +159,8 @@ public class MainActivity extends Activity {
         photoStatus=label("No photo selected.",13,false);
         addCard(page,"Selected photos",photoStatus,action("Choose a photo",v->choosePhoto()));
 
-        cameraStatus=label("Camera is OFF. The camera preview stays on this phone only; the owner dashboard cannot start or stop it.",13,false);
-        cameraPreview=new TextureView(this);
-        cameraPreview.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
-            @Override public void onSurfaceTextureAvailable(SurfaceTexture surface,int width,int height){if(cameraRequested)openLocalCamera();}
-            @Override public void onSurfaceTextureSizeChanged(SurfaceTexture surface,int width,int height){}
-            @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture surface){closeLocalCamera();return true;}
-            @Override public void onSurfaceTextureUpdated(SurfaceTexture surface){}
-        });
-        cameraPreview.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(220)));
-        addCard(page,"Phone camera preview (local only)",cameraStatus,cameraPreview,
-            action("Start camera preview on this phone",v->startLocalCamera()),
-            action("Stop camera on this phone",v->stopLocalCamera()));
+        cameraStatus=label("Remote camera is controlled from the owner dashboard. Phone-side camera start/stop controls are not shown. Remote camera service is not connected yet.",13,false);
+        addCard(page,"Remote camera status",cameraStatus);
 
         screenStatus=label("Screen sharing is off.",13,false);
         addCard(page,"Screen sharing",screenStatus,action("Request Android screen approval",v->requestScreenShare()));
@@ -218,7 +208,6 @@ public class MainActivity extends Activity {
         disableUsageSharing();
         disableNotificationSharing();
         // Camera preview is local-only and is never remotely controlled by the dashboard.
-        stopLocalCamera();
         if (screenStatus != null) screenStatus.setText("Screen sharing OFF. No screen stream is running.");
         if (photoStatus != null) photoStatus.setText("No photo transfer is active. Selected photos remain local.");
         refreshStatus();
