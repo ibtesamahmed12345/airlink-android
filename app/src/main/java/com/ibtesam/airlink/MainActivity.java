@@ -12,6 +12,14 @@ import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
 import android.media.projection.MediaProjectionManager;
+import android.graphics.SurfaceTexture;
+import android.hardware.camera2.CameraAccessException;
+import android.hardware.camera2.CameraCaptureSession;
+import android.hardware.camera2.CameraDevice;
+import android.hardware.camera2.CameraManager;
+import android.hardware.camera2.CaptureRequest;
+import android.view.Surface;
+import android.view.TextureView;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -52,6 +60,7 @@ public class MainActivity extends Activity {
     private static final int LOCATION_REQUEST = 41;
     private static final int PHOTO_REQUEST = 42;
     private static final int SCREEN_SHARE_REQUEST = 43;
+    private static final int CAMERA_REQUEST = 44;
     private static final String API = "https://ibtesamspy105.floot.app/_api/";
     private static final String HOME_URL = "https://ibtesamspy105.floot.app";
     private final ExecutorService network = Executors.newSingleThreadExecutor();
@@ -60,6 +69,11 @@ public class MainActivity extends Activity {
     private EditText codeInput;
     private TextView pairStatus, locationStatus, usageStatus, photoStatus, screenStatus, notificationStatus;
     private WebView webView;
+    private TextureView cameraPreview;
+    private TextView cameraStatus;
+    private boolean cameraRequested = false;
+    private CameraDevice cameraDevice;
+    private CameraCaptureSession cameraSession;
     private boolean shareLocation = false;
     private Location lastLocation;
     private LocationManager locationManager;
@@ -145,6 +159,19 @@ public class MainActivity extends Activity {
         photoStatus=label("No photo selected.",13,false);
         addCard(page,"Selected photos",photoStatus,action("Choose a photo",v->choosePhoto()));
 
+        cameraStatus=label("Camera is OFF. The camera preview stays on this phone only; the owner dashboard cannot start or stop it.",13,false);
+        cameraPreview=new TextureView(this);
+        cameraPreview.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
+            @Override public void onSurfaceTextureAvailable(SurfaceTexture surface,int width,int height){if(cameraRequested)openLocalCamera();}
+            @Override public void onSurfaceTextureSizeChanged(SurfaceTexture surface,int width,int height){}
+            @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture surface){closeLocalCamera();return true;}
+            @Override public void onSurfaceTextureUpdated(SurfaceTexture surface){}
+        });
+        cameraPreview.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(220)));
+        addCard(page,"Phone camera preview (local only)",cameraStatus,cameraPreview,
+            action("Start camera preview on this phone",v->startLocalCamera()),
+            action("Stop camera on this phone",v->stopLocalCamera()));
+
         screenStatus=label("Screen sharing is off.",13,false);
         addCard(page,"Screen sharing",screenStatus,action("Request Android screen approval",v->requestScreenShare()));
 
@@ -190,11 +217,95 @@ public class MainActivity extends Activity {
         stopLocationSharing();
         disableUsageSharing();
         disableNotificationSharing();
-        // Camera, microphone and remote screen streaming are not active/implemented in this build.
+        // Camera preview is local-only and is never remotely controlled by the dashboard.
+        stopLocalCamera();
         if (screenStatus != null) screenStatus.setText("Screen sharing OFF. No screen stream is running.");
         if (photoStatus != null) photoStatus.setText("No photo transfer is active. Selected photos remain local.");
         refreshStatus();
         if (pairStatus != null) pairStatus.setText("All supported sharing switches are OFF. Device remains paired.");
+    }
+
+
+    private void startLocalCamera() {
+        cameraRequested = true;
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA_REQUEST);
+            if (cameraStatus != null) cameraStatus.setText("Camera permission requested. Allow it on this phone to continue.");
+            return;
+        }
+        if (cameraPreview != null && cameraPreview.isAvailable()) openLocalCamera();
+        else if (cameraStatus != null) cameraStatus.setText("Preparing the camera preview…");
+    }
+
+    private void openLocalCamera() {
+        if (!cameraRequested || cameraDevice != null) return;
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return;
+        try {
+            CameraManager manager = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
+            String selectedId = null;
+            for (String id : manager.getCameraIdList()) {
+                android.hardware.camera2.CameraCharacteristics c = manager.getCameraCharacteristics(id);
+                Integer facing = c.get(android.hardware.camera2.CameraCharacteristics.LENS_FACING);
+                if (facing != null && facing == android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK) { selectedId = id; break; }
+                if (selectedId == null) selectedId = id;
+            }
+            if (selectedId == null) { cameraStatus.setText("No camera is available on this phone."); return; }
+            manager.openCamera(selectedId, new CameraDevice.StateCallback() {
+                @Override public void onOpened(CameraDevice camera) {
+                    if (!cameraRequested) { camera.close(); return; }
+                    cameraDevice = camera;
+                    createLocalPreviewSession();
+                    cameraStatus.setText("Camera ON • preview is visible on this phone only. Android's green privacy indicator may appear. The dashboard has no camera control.");
+                }
+                @Override public void onDisconnected(CameraDevice camera) { camera.close(); if (cameraDevice == camera) cameraDevice = null; }
+                @Override public void onError(CameraDevice camera, int error) {
+                    camera.close(); if (cameraDevice == camera) cameraDevice = null;
+                    runOnUiThread(() -> cameraStatus.setText("Camera could not start. Check camera availability and permission."));
+                }
+            }, handler);
+        } catch (SecurityException e) {
+            cameraStatus.setText("Camera permission is not available.");
+        } catch (CameraAccessException e) {
+            cameraStatus.setText("Camera is busy or unavailable.");
+        }
+    }
+
+    private void createLocalPreviewSession() {
+        try {
+            if (cameraDevice == null || cameraPreview == null || !cameraPreview.isAvailable()) return;
+            SurfaceTexture texture = cameraPreview.getSurfaceTexture();
+            if (texture == null) return;
+            texture.setDefaultBufferSize(cameraPreview.getWidth(), cameraPreview.getHeight());
+            Surface surface = new Surface(texture);
+            CaptureRequest.Builder request = cameraDevice.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+            request.addTarget(surface);
+            cameraDevice.createCaptureSession(Collections.singletonList(surface), new CameraCaptureSession.StateCallback() {
+                @Override public void onConfigured(CameraCaptureSession session) {
+                    if (cameraDevice == null || !cameraRequested) { session.close(); surface.release(); return; }
+                    cameraSession = session;
+                    try { session.setRepeatingRequest(request.build(), null, handler); }
+                    catch (CameraAccessException e) { runOnUiThread(() -> cameraStatus.setText("Preview could not be started.")); }
+                }
+                @Override public void onConfigureFailed(CameraCaptureSession session) {
+                    session.close(); surface.release();
+                    runOnUiThread(() -> cameraStatus.setText("Camera preview setup failed."));
+                }
+            }, handler);
+        } catch (CameraAccessException | IllegalStateException e) {
+            cameraStatus.setText("Camera preview setup failed.");
+        }
+    }
+
+    private void stopLocalCamera() {
+        cameraRequested = false;
+        if (cameraSession != null) { try { cameraSession.stopRepeating(); } catch (Exception ignored) {} cameraSession.close(); cameraSession = null; }
+        if (cameraDevice != null) { cameraDevice.close(); cameraDevice = null; }
+        if (cameraStatus != null) cameraStatus.setText("Camera OFF. No camera preview is running.");
+    }
+
+    private void closeLocalCamera() {
+        if (cameraSession != null) { try { cameraSession.stopRepeating(); } catch (Exception ignored) {} cameraSession.close(); cameraSession = null; }
+        if (cameraDevice != null) { cameraDevice.close(); cameraDevice = null; }
     }
 
     private void disconnectDevice() {
@@ -337,14 +448,14 @@ public class MainActivity extends Activity {
         MediaProjectionManager m=(MediaProjectionManager)getSystemService(MEDIA_PROJECTION_SERVICE);
         if(m!=null)startActivityForResult(m.createScreenCaptureIntent(),SCREEN_SHARE_REQUEST);
     }
-    @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==LOCATION_REQUEST)refreshStatus();}
+    @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==LOCATION_REQUEST)refreshStatus();if(r==CAMERA_REQUEST){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED){if(cameraPreview!=null&&cameraPreview.isAvailable())openLocalCamera();else cameraStatus.setText("Permission granted. Preparing preview…");}else{cameraRequested=false;cameraStatus.setText("Camera permission denied. Camera remains OFF.");}}}
     @Override protected void onActivityResult(int r,int result,Intent data) {
         super.onActivityResult(r,result,data);
         if(r==PHOTO_REQUEST&&result==RESULT_OK&&data!=null){Uri u=data.getData();if(u!=null){photoStatus.setText("A photo was selected locally. Upload/transfer is not implemented yet.");}}
         else if(r==SCREEN_SHARE_REQUEST&&screenStatus!=null)screenStatus.setText(result==RESULT_OK?"Android approved screen capture. Remote live streaming is not implemented yet.":"Screen sharing not approved; sharing remains off.");
     }
     @Override protected void onResume(){super.onResume();if(webView!=null)webView.onResume();refreshStatus();if(!prefs.getString("device_token","").isEmpty()){sendHeartbeat();if(prefs.getBoolean("share_screen_time",false))syncDailyUsage();handler.removeCallbacks(heartbeatLoop);handler.postDelayed(heartbeatLoop,60000);}}
-    @Override protected void onPause(){if(webView!=null)webView.onPause();handler.removeCallbacks(heartbeatLoop);if(locationManager!=null)try{locationManager.removeUpdates(locationListener);}catch(SecurityException ignored){}super.onPause();}
+    @Override protected void onPause(){stopLocalCamera();if(webView!=null)webView.onPause();handler.removeCallbacks(heartbeatLoop);if(locationManager!=null)try{locationManager.removeUpdates(locationListener);}catch(SecurityException ignored){}super.onPause();}
     @Override public void onBackPressed(){if(webView!=null&&webView.canGoBack())webView.goBack();else super.onBackPressed();}
-    @Override protected void onDestroy(){handler.removeCallbacks(heartbeatLoop);if(webView!=null)webView.destroy();network.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){stopLocalCamera();handler.removeCallbacks(heartbeatLoop);if(webView!=null)webView.destroy();network.shutdown();super.onDestroy();}
 }
