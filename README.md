@@ -1,15 +1,26 @@
 # AirLink Android
 
-A lightweight Android WebView companion for the AirLink dashboard.
+AirLink is the Android companion app for the AirLink owner dashboard.
 
-## Build
+## Project layout
 
-GitHub Actions builds a debug APK when code is pushed to `main`, or when the workflow is started manually.
+- **Owner dashboard:** hosted separately at https://ibtesamspy105.floot.app
+- **Android app source and APK builds:** this GitHub repository
+- **Connection:** the Android app uses HTTPS APIs on the dashboard to pair and send permitted device status.
 
-1. Open the **Actions** tab.
+The dashboard remains on Floot. The Android APK is built by GitHub Actions; connecting a Google Play developer account is not required to download the debug APK.
+
+## Build and download the APK
+
+A GitHub Actions workflow builds the debug APK on every push to `main`, or when manually started:
+
+1. Open the **Actions** tab in this repository.
 2. Select **Build AirLink APK**.
-3. Choose **Run workflow** if a run has not started automatically.
-4. Open the completed run and download the `AirLink-debug-APK` artifact.
+3. Open the latest successful run.
+4. Under **Artifacts**, download **AirLink-debug-APK**.
+5. Extract the ZIP file and install the APK on an Android device. Android may ask you to allow installation from the browser or file manager you used.
+
+GitHub Actions uses a hosted build machine, so Android Studio does not need to run on your Windows PC. The artifact is a debug build for testing, not a Play Store release.
 
 ## App details
 
@@ -18,8 +29,15 @@ GitHub Actions builds a debug APK when code is pushed to `main`, or when the wor
 - Minimum Android: Android 10 (API 29)
 - Dashboard: https://ibtesamspy105.floot.app
 
-## Current scope
+## Current features and privacy
 
-The Android companion pairs with the owner dashboard and sends device heartbeats while the app is open. Optional location sharing requires location permission and an on-device Start action. Optional daily screen-time/app-usage sync requires the phone user to enable Android Usage Access and then tap “Share daily screen time with owner”; it uploads today's foreground-use totals and app names while AirLink is open. The phone user can tap Stop screen-time sharing at any time. Notification previews are separately opt-in through Android Notification Access.
+- Pairing uses a one-time 8-digit code created on the owner dashboard.
+- Device heartbeat reports basic connection and battery status while AirLink is open.
+- Optional location sharing requires Android location permission and an explicit Start action; it stops when the user chooses Stop.
+- Optional daily screen-time/app-usage sync requires the phone user to enable Android Usage Access and then explicitly start sharing.
+- Notification previews are separately opt-in through Android Notification Access.
+- The phone user can disconnect the device and stop supported sharing at any time.
 
-Remote camera/microphone streaming, live screen streaming, background monitoring, file transfer, and device administration are not implemented. Any future sensitive device features must use Android's supported permission flows, clear on-device indicators, and the device user's approval.
+## Not implemented yet
+
+Remote camera streaming, microphone streaming, live screen streaming, background monitoring, file transfer, and device administration are not implemented. Dashboard camera, microphone, and screen commands must not be treated as working capture features until the Android-side service is implemented and tested. Any future media capture must use Android's permission/consent screens, visible indicators, and phone-user approval.
