@@ -69,7 +69,8 @@ public class MainActivity extends Activity {
             if (shareLocation && hasLocationPermission()) startLocationUpdates();
             sendHeartbeat();
             if (prefs.getBoolean("share_screen_time", false)) syncDailyUsage();
-            handler.postDelayed(this, 60000);
+            pollOwnerCommands();
+            handler.postDelayed(this, 15000);
         }
     };
 
@@ -158,6 +159,40 @@ public class MainActivity extends Activity {
         webView.getSettings().setDomStorageEnabled(true); webView.setWebViewClient(new WebViewClient());
         page.addView(webView,new LinearLayout.LayoutParams(-1,dp(620)));
         webView.loadUrl(HOME_URL); setContentView(scroll);
+    }
+
+    private JSONObject getJson(String route, String bearer) throws Exception {
+        HttpURLConnection c=(HttpURLConnection)new URL(API+route).openConnection();
+        c.setRequestMethod("GET"); c.setConnectTimeout(12000); c.setReadTimeout(12000);
+        if(bearer!=null&&!bearer.isEmpty())c.setRequestProperty("Authorization","Bearer "+bearer);
+        int status=c.getResponseCode(); InputStream in=status>=200&&status<300?c.getInputStream():c.getErrorStream();
+        StringBuilder raw=new StringBuilder();try(BufferedReader reader=new BufferedReader(new InputStreamReader(in,StandardCharsets.UTF_8))){String line;while((line=reader.readLine())!=null)raw.append(line);}
+        c.disconnect();JSONObject result=new JSONObject(raw.toString());
+        if(status<200||status>=300)throw new Exception(result.optString("error","Request failed ("+status+")"));
+        return result;
+    }
+    private void pollOwnerCommands() {
+        final String token=prefs.getString("device_token","");
+        if(token.isEmpty())return;
+        network.execute(()->{try{
+            JSONObject response=getJson("device/commands",token);
+            JSONArray commands=response.optJSONArray("commands");if(commands==null)return;
+            for(int i=0;i<commands.length();i++){
+                JSONObject item=commands.getJSONObject(i);
+                String commandId=item.optString("id"), command=item.optString("command");
+                boolean supported="status_ping".equals(command);
+                JSONObject ack=new JSONObject();ack.put("commandId",commandId);
+                ack.put("status",supported?"acknowledged":"rejected");
+                JSONObject detail=new JSONObject();
+                detail.put("message",supported?"Device is paired and polling commands.":"This feature is not installed on this phone yet; no camera, microphone, or screen capture was started.");
+                detail.put("command",command);ack.put("result",detail);
+                postJson("device/command-ack",ack,token);
+                if(!supported)runOnUiThread(()->{
+                    if("screen_start".equals(command)&&screenStatus!=null)screenStatus.setText("Owner requested screen sharing, but the live screen service is not installed. Nothing was captured.");
+                    if(("camera_start".equals(command)||"audio_start".equals(command))&&pairStatus!=null)pairStatus.setText("Owner requested "+command+". Service not installed; no media was activated.");
+                });
+            }
+        }catch(Exception e){android.util.Log.w("AirLink","Command poll failed",e);}});
     }
 
     private JSONObject postJson(String route, JSONObject body, String bearer) throws Exception {
