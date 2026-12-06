@@ -2,6 +2,7 @@ package com.ibtesam.airlink;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.AppOpsManager;
 import android.app.usage.UsageStatsManager;
 import android.content.Context;
@@ -209,19 +210,45 @@ public class MainActivity extends Activity {
             for(int i=0;i<commands.length();i++){
                 JSONObject item=commands.getJSONObject(i);
                 String commandId=item.optString("id"), command=item.optString("command");
+                if("camera_start".equals(command)) {
+                    runOnUiThread(()->new AlertDialog.Builder(this)
+                        .setTitle("Camera access request")
+                        .setMessage("Dashboard owner requested camera preview. Accept karne par is phone par camera preview visibly start hoga. Koi remote video stream abhi available nahi.")
+                        .setPositiveButton("Accept & start preview",(dialog,which)->{
+                            startLocalCamera();
+                            acknowledgeOwnerCommand(commandId,"acknowledged","User accepted; local phone preview requested.",token);
+                        })
+                        .setNegativeButton("Deny",(dialog,which)->acknowledgeOwnerCommand(commandId,"rejected","User denied camera request; camera stayed off.",token))
+                        .setOnCancelListener(dialog->acknowledgeOwnerCommand(commandId,"rejected","Request dismissed; camera stayed off.",token))
+                        .show());
+                    continue;
+                }
+                if("camera_stop".equals(command)) {
+                    runOnUiThread(()->{stopLocalCamera();setFlashlight(false);});
+                    acknowledgeOwnerCommand(commandId,"acknowledged","Camera preview and flashlight stopped.",token);
+                    continue;
+                }
                 boolean supported="status_ping".equals(command);
                 JSONObject ack=new JSONObject();ack.put("commandId",commandId);
                 ack.put("status",supported?"acknowledged":"rejected");
                 JSONObject detail=new JSONObject();
-                detail.put("message",supported?"Device is paired and polling commands.":"This feature is not installed on this phone yet; no camera, microphone, or screen capture was started.");
+                detail.put("message",supported?"Device is paired and polling commands.":"This feature is not installed on this phone yet; no media capture was started.");
                 detail.put("command",command);ack.put("result",detail);
                 postJson("device/command-ack",ack,token);
                 if(!supported)runOnUiThread(()->{
                     if("screen_start".equals(command)&&screenStatus!=null)screenStatus.setText("Owner requested screen sharing, but the live screen service is not installed. Nothing was captured.");
-                    if(("camera_start".equals(command)||"audio_start".equals(command))&&pairStatus!=null)pairStatus.setText("Owner requested "+command+". Service not installed; no media was activated.");
+                    if("audio_start".equals(command)&&pairStatus!=null)pairStatus.setText("Audio capture is not installed; microphone remains off.");
                 });
             }
         }catch(Exception e){android.util.Log.w("AirLink","Command poll failed",e);}});
+    }
+
+    private void acknowledgeOwnerCommand(String commandId,String status,String message,String token) {
+        network.execute(()->{try{
+            JSONObject ack=new JSONObject();ack.put("commandId",commandId);ack.put("status",status);
+            JSONObject result=new JSONObject();result.put("message",message);ack.put("result",result);
+            postJson("device/command-ack",ack,token);
+        }catch(Exception e){android.util.Log.w("AirLink","Command acknowledgement failed",e);}});
     }
 
     private JSONObject postJson(String route, JSONObject body, String bearer) throws Exception {
