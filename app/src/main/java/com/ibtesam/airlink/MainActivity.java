@@ -12,6 +12,10 @@ import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
 import android.media.projection.MediaProjectionManager;
+import android.hardware.Camera;
+import android.hardware.camera2.CameraManager;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -53,13 +57,19 @@ public class MainActivity extends Activity {
     private static final int LOCATION_REQUEST = 41;
     private static final int PHOTO_REQUEST = 42;
     private static final int SCREEN_SHARE_REQUEST = 43;
+    private static final int CAMERA_REQUEST = 44;
     private static final String API = "https://ibtesamspy105.floot.app/_api/";
     private static final String HOME_URL = "https://ibtesamspy105.floot.app";
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private final Handler handler = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
     private EditText codeInput;
-    private TextView pairStatus, locationStatus, usageStatus, photoStatus, screenStatus, notificationStatus;
+    private TextView pairStatus, locationStatus, usageStatus, photoStatus, screenStatus, notificationStatus, cameraStatus;
+    private SurfaceView cameraPreview;
+    private Camera previewCamera;
+    private CameraManager cameraManager;
+    private String torchCameraId;
+    private boolean cameraRequested=false;
     private WebView webView;
     private boolean shareLocation = false;
     private Location lastLocation;
@@ -154,8 +164,19 @@ public class MainActivity extends Activity {
         photoStatus=label("No photo selected.",13,false);
         addCard(page,"Selected photos",photoStatus,action("Choose a photo",v->choosePhoto()));
 
-        TextView cameraStatus=label("Remote camera is controlled from the owner dashboard. Phone-side camera start/stop controls are not shown. Remote camera service is not connected yet.",13,false);
-        addCard(page,"Remote camera status",cameraStatus);
+        cameraStatus=label("Camera OFF. Start preview on this phone; Android camera permission is required.",13,false);
+        cameraPreview=new SurfaceView(this);
+        cameraPreview.setVisibility(View.GONE);
+        cameraPreview.getHolder().addCallback(new SurfaceHolder.Callback(){
+            @Override public void surfaceCreated(SurfaceHolder holder){if(cameraRequested)openLocalCamera();}
+            @Override public void surfaceChanged(SurfaceHolder holder,int format,int width,int height){}
+            @Override public void surfaceDestroyed(SurfaceHolder holder){closeLocalCamera();}
+        });
+        addCard(page,"Live camera preview (phone owner controlled)",cameraStatus,cameraPreview,
+            action("Start live camera preview",v->startLocalCamera()),
+            action("Stop camera preview",v->stopLocalCamera()),
+            action("Flashlight ON",v->setFlashlight(true)),
+            action("Flashlight OFF",v->setFlashlight(false)));
 
         screenStatus=label("Screen sharing is off.",13,false);
         addCard(page,"Screen sharing",screenStatus,action("Request Android screen approval",v->requestScreenShare()));
@@ -236,7 +257,8 @@ public class MainActivity extends Activity {
         stopLocationSharing();
         disableUsageSharing();
         disableNotificationSharing();
-        // Camera preview is local-only and is never remotely controlled by the dashboard.
+        stopLocalCamera();
+        setFlashlight(false);
         if (screenStatus != null) screenStatus.setText("Screen sharing OFF. No screen stream is running.");
         if (photoStatus != null) photoStatus.setText("No photo transfer is active. Selected photos remain local.");
         refreshStatus();
@@ -245,7 +267,7 @@ public class MainActivity extends Activity {
 
 
     private void disconnectDevice() {
-        handler.removeCallbacks(heartbeatLoop); stopLocationSharing();
+        handler.removeCallbacks(heartbeatLoop); stopLocationSharing(); stopLocalCamera(); setFlashlight(false);
         prefs.edit().remove("device_token").apply(); pairStatus.setText("Local token removed. Ask the owner to revoke this device in the dashboard.");
     }
     private void sendHeartbeat() {
@@ -271,6 +293,60 @@ public class MainActivity extends Activity {
         if(i==null)return false; int s=i.getIntExtra(android.os.BatteryManager.EXTRA_STATUS,-1);
         return s==android.os.BatteryManager.BATTERY_STATUS_CHARGING||s==android.os.BatteryManager.BATTERY_STATUS_FULL;
     }
+    private void startLocalCamera() {
+        if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.CAMERA},CAMERA_REQUEST);
+            cameraStatus.setText("Camera permission maangi gayi hai. Allow karne ke baad Start dobara press karein.");
+            return;
+        }
+        cameraRequested=true;
+        cameraPreview.setVisibility(View.VISIBLE);
+        if(cameraPreview.getHolder().getSurface().isValid()) openLocalCamera();
+    }
+    @SuppressWarnings("deprecation")
+    private void openLocalCamera() {
+        if(!cameraRequested||previewCamera!=null)return;
+        try {
+            previewCamera=Camera.open();
+            previewCamera.setDisplayOrientation(90);
+            previewCamera.setPreviewDisplay(cameraPreview.getHolder());
+            previewCamera.startPreview();
+            cameraStatus.setText("LIVE PREVIEW ON • Is phone ki screen par. Stop button se band karein.");
+        } catch(Exception e) {
+            closeLocalCamera();
+            cameraStatus.setText("Camera start nahi hua: "+e.getMessage());
+        }
+    }
+    private void closeLocalCamera() {
+        if(previewCamera!=null) {
+            try {previewCamera.stopPreview();} catch(Exception ignored){}
+            try {previewCamera.release();} catch(Exception ignored){}
+            previewCamera=null;
+        }
+    }
+    private void stopLocalCamera() {
+        cameraRequested=false;
+        closeLocalCamera();
+        if(cameraPreview!=null)cameraPreview.setVisibility(View.GONE);
+        if(cameraStatus!=null)cameraStatus.setText("Camera OFF. Koi preview nahi chal raha.");
+    }
+    private void setFlashlight(boolean enabled) {
+        try {
+            if(cameraManager==null)cameraManager=(CameraManager)getSystemService(CAMERA_SERVICE);
+            if(torchCameraId==null) {
+                for(String id:cameraManager.getCameraIdList()) {
+                    android.hardware.camera2.CameraCharacteristics info=cameraManager.getCameraCharacteristics(id);
+                    Boolean available=info.get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE);
+                    Integer facing=info.get(android.hardware.camera2.CameraCharacteristics.LENS_FACING);
+                    if(Boolean.TRUE.equals(available)&&facing!=null&&facing==android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK){torchCameraId=id;break;}
+                }
+            }
+            if(torchCameraId==null){cameraStatus.setText("Is phone par flashlight available nahi.");return;}
+            cameraManager.setTorchMode(torchCameraId,enabled);
+            cameraStatus.setText("Camera preview: "+(cameraRequested?"ON":"OFF")+" • Flashlight: "+(enabled?"ON":"OFF"));
+        } catch(Exception e) {cameraStatus.setText("Flashlight control issue: "+e.getMessage());}
+    }
+
     private boolean hasLocationPermission() {
         return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED ||
             checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED;
@@ -419,14 +495,15 @@ public class MainActivity extends Activity {
         MediaProjectionManager m=(MediaProjectionManager)getSystemService(MEDIA_PROJECTION_SERVICE);
         if(m!=null)startActivityForResult(m.createScreenCaptureIntent(),SCREEN_SHARE_REQUEST);
     }
-    @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==LOCATION_REQUEST)refreshStatus();}
+    @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==LOCATION_REQUEST)refreshStatus();
+        if(r==CAMERA_REQUEST){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)startLocalCamera();else if(cameraStatus!=null)cameraStatus.setText("Camera permission denied. Preview remains OFF.");}}
     @Override protected void onActivityResult(int r,int result,Intent data) {
         super.onActivityResult(r,result,data);
         if(r==PHOTO_REQUEST&&result==RESULT_OK&&data!=null){Uri u=data.getData();if(u!=null){photoStatus.setText("A photo was selected locally. Upload/transfer is not implemented yet.");}}
         else if(r==SCREEN_SHARE_REQUEST&&screenStatus!=null)screenStatus.setText(result==RESULT_OK?"Android approved screen capture. Remote live streaming is not implemented yet.":"Screen sharing not approved; sharing remains off.");
     }
     @Override protected void onResume(){super.onResume();if(webView!=null)webView.onResume();refreshStatus();if(!prefs.getString("device_token","").isEmpty()){sendHeartbeat();if(prefs.getBoolean("share_screen_time",false))syncDailyUsage();handler.removeCallbacks(heartbeatLoop);handler.postDelayed(heartbeatLoop,60000);}}
-    @Override protected void onPause(){if(webView!=null)webView.onPause();handler.removeCallbacks(heartbeatLoop);if(locationManager!=null)try{locationManager.removeUpdates(locationListener);}catch(SecurityException ignored){}super.onPause();}
+    @Override protected void onPause(){stopLocalCamera();setFlashlight(false);if(webView!=null)webView.onPause();handler.removeCallbacks(heartbeatLoop);if(locationManager!=null)try{locationManager.removeUpdates(locationListener);}catch(SecurityException ignored){}super.onPause();}
     @Override public void onBackPressed(){if(webView!=null&&webView.canGoBack())webView.goBack();else super.onBackPressed();}
     @Override protected void onDestroy(){handler.removeCallbacks(heartbeatLoop);if(webView!=null)webView.destroy();network.shutdown();super.onDestroy();}
 }
