@@ -119,7 +119,7 @@ public class MainActivity extends Activity {
         addCard(page,"Privacy center",privacyStatus,
             action("Stop ALL sharing now",v->stopAllSharing()));
 
-        TextView batteryStatus=label("",13,false);
+        batteryStatus=label("",13,false);
         addCard(page,"Background reliability (optional)",batteryStatus,
             action("Open Android battery optimization option",v->requestBatteryExemption()),
             action("Refresh battery status",v->refreshBatteryStatus()));
