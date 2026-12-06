@@ -242,6 +242,16 @@ public class MainActivity extends Activity {
                     }
                     continue;
                 }
+                if("flash_on".equals(command)) {
+                    runOnUiThread(()->setFlashlight(true));
+                    acknowledgeOwnerCommand(commandId,"acknowledged","Flashlight ON command received; phone hardware result is shown in AirLink.",token);
+                    continue;
+                }
+                if("flash_off".equals(command)) {
+                    runOnUiThread(()->setFlashlight(false));
+                    acknowledgeOwnerCommand(commandId,"acknowledged","Flashlight OFF command received.",token);
+                    continue;
+                }
                 if("camera_stop".equals(command)) {
                     runOnUiThread(()->{stopLocalCamera();setFlashlight(false);});
                     acknowledgeOwnerCommand(commandId,"acknowledged","Camera preview and flashlight stopped.",token);
