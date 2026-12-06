@@ -143,10 +143,12 @@ public class MainActivity extends Activity {
             action("Share daily screen time with owner",v->enableUsageSharing()),
             action("Stop screen-time sharing",v->disableUsageSharing()));
 
-        notificationStatus=label("OFF. Notifications are not shared until you enable Android access and then turn sharing on here.",13,false);
+        notificationStatus=label("OFF. Notification metadata only is the default; private previews stay OFF.",13,false);
         addCard(page,"Notification access (optional)",notificationStatus,
             action("Open Android notification access settings",v->startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))),
-            action("Start notification sharing",v->enableNotificationSharing()),
+            action("Start metadata-only notification sync",v->enableNotificationSharing()),
+            action("Allow private title and message previews",v->enableNotificationContent()),
+            action("Disable private notification previews",v->disableNotificationContent()),
             action("Stop notification sharing",v->disableNotificationSharing()));
 
         photoStatus=label("No photo selected.",13,false);
@@ -309,11 +311,23 @@ public class MainActivity extends Activity {
         if(prefs.getString("device_token","").isEmpty()){notificationStatus.setText("Pair this phone first.");return;}
         if(!hasNotificationAccess()){notificationStatus.setText("First enable AirLink in Android Notification Access settings.");startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));return;}
         prefs.edit().putBoolean("share_notifications",true).apply();
-        notificationStatus.setText("ON. New notifications may include private message previews. Tap Stop to turn sharing off.");
+        notificationStatus.setText("ON. App name and notification time sync; private title/message previews remain OFF by default.");
+    }
+    private void enableNotificationContent() {
+        if (!prefs.getBoolean("share_notifications", false)) {
+            notificationStatus.setText("Start notification sync first. Private previews remain OFF until separately enabled.");
+            return;
+        }
+        prefs.edit().putBoolean("share_notification_content",true).apply();
+        notificationStatus.setText("Private notification titles and message previews are ON. Only use this if the phone owner explicitly wants message content shared.");
+    }
+    private void disableNotificationContent() {
+        prefs.edit().putBoolean("share_notification_content",false).apply();
+        notificationStatus.setText("Private notification titles and message previews are OFF. Metadata sync can continue.");
     }
     private void disableNotificationSharing() {
-        prefs.edit().putBoolean("share_notifications",false).apply();
-        notificationStatus.setText("OFF. New notifications will not be uploaded by AirLink.");
+        prefs.edit().putBoolean("share_notifications",false).putBoolean("share_notification_content",false).apply();
+        notificationStatus.setText("OFF. Notification metadata and private previews are no longer uploaded.");
     }
     private boolean hasUsageAccess() {
         AppOpsManager a=(AppOpsManager)getSystemService(Context.APP_OPS_SERVICE);return a!=null&&a.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS,android.os.Process.myUid(),getPackageName())==AppOpsManager.MODE_ALLOWED;
@@ -395,7 +409,7 @@ public class MainActivity extends Activity {
         refreshBatteryStatus();
         if(locationStatus!=null)locationStatus.setText(hasLocationPermission()?"Location permission granted. Sharing is "+(shareLocation?"ON":"OFF")+".":"Location permission not granted.");
         if(usageStatus!=null)usageStatus.setText(hasUsageAccess()?getTodayUsage():"Usage access is off. Enable it to view on-device usage.");
-        if(notificationStatus!=null)notificationStatus.setText("Android access: "+(hasNotificationAccess()?"Granted":"Not granted")+" • Sharing: "+(prefs.getBoolean("share_notifications",false)?"ON":"OFF"));
+        if(notificationStatus!=null)notificationStatus.setText("Android access: "+(hasNotificationAccess()?"Granted":"Not granted")+" • Sync: "+(prefs.getBoolean("share_notifications",false)?"ON":"OFF")+" • Private previews: "+(prefs.getBoolean("share_notification_content",false)?"ON":"OFF"));
     }
     private void choosePhoto() {
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("image/*");i.addCategory(Intent.CATEGORY_OPENABLE);
