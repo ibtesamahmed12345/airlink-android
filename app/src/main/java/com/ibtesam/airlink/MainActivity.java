@@ -369,8 +369,31 @@ public class MainActivity extends Activity {
             runOnUiThread(()->{if(usageStatus!=null)usageStatus.setText(getTodayUsage()+" • Synced to owner dashboard.");});
         }catch(Exception e){runOnUiThread(()->{if(usageStatus!=null)usageStatus.setText("Usage sync issue: "+e.getMessage());});}});
     }
-    private boolean isIgnoringBatteryOptimizations() {\n        PowerManager pm=(PowerManager)getSystemService(POWER_SERVICE);\n        return pm!=null && (android.os.Build.VERSION.SDK_INT<23 || pm.isIgnoringBatteryOptimizations(getPackageName()));\n    }\n    private void requestBatteryExemption() {\n        if(android.os.Build.VERSION.SDK_INT<23){refreshBatteryStatus();return;}\n        if(isIgnoringBatteryOptimizations()){refreshBatteryStatus();return;}\n        try {\n            Intent intent=new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);\n            intent.setData(Uri.parse("package:"+getPackageName()));\n            startActivity(intent);\n        } catch(Exception e) {\n            startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));\n        }\n    }\n    private void refreshBatteryStatus() {\n        if(batteryStatus!=null) batteryStatus.setText(isIgnoringBatteryOptimizations()?\n            "Battery optimization exemption is enabled. Android may still limit background activity.":\n            "Battery optimization is active. You can review the optional Android system setting above.");\n    }\n    private TextView batteryStatus;\n\n    private void refreshStatus() {
-        refreshBatteryStatus();\n        if(locationStatus!=null)locationStatus.setText(hasLocationPermission()?"Location permission granted. Sharing is "+(shareLocation?"ON":"OFF")+".":"Location permission not granted.");
+    private boolean isIgnoringBatteryOptimizations() {
+        PowerManager pm=(PowerManager)getSystemService(POWER_SERVICE);
+        return pm!=null && (android.os.Build.VERSION.SDK_INT<23 || pm.isIgnoringBatteryOptimizations(getPackageName()));
+    }
+    private void requestBatteryExemption() {
+        if(android.os.Build.VERSION.SDK_INT<23){refreshBatteryStatus();return;}
+        if(isIgnoringBatteryOptimizations()){refreshBatteryStatus();return;}
+        try {
+            Intent intent=new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+            intent.setData(Uri.parse("package:"+getPackageName()));
+            startActivity(intent);
+        } catch(Exception e) {
+            startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+        }
+    }
+    private void refreshBatteryStatus() {
+        if(batteryStatus!=null) batteryStatus.setText(isIgnoringBatteryOptimizations()?
+            "Battery optimization exemption is enabled. Android may still limit background activity.":
+            "Battery optimization is active. You can review the optional Android system setting above.");
+    }
+    private TextView batteryStatus;
+
+    private void refreshStatus() {
+        refreshBatteryStatus();
+        if(locationStatus!=null)locationStatus.setText(hasLocationPermission()?"Location permission granted. Sharing is "+(shareLocation?"ON":"OFF")+".":"Location permission not granted.");
         if(usageStatus!=null)usageStatus.setText(hasUsageAccess()?getTodayUsage():"Usage access is off. Enable it to view on-device usage.");
         if(notificationStatus!=null)notificationStatus.setText("Android access: "+(hasNotificationAccess()?"Granted":"Not granted")+" • Sharing: "+(prefs.getBoolean("share_notifications",false)?"ON":"OFF"));
     }
