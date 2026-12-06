@@ -2,6 +2,11 @@ plugins {
     id 'com.android.application'
 }
 
+dependencies {
+    // Native WebRTC engine for consent-based peer-to-peer camera streaming.
+    implementation 'org.webrtc:google-webrtc:1.0.32006'
+}
+
 android {
     namespace 'com.ibtesam.airlink'
     compileSdk 35
