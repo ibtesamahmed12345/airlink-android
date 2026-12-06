@@ -124,7 +124,7 @@ public class MainActivity extends Activity {
         page.setPadding(dp(16),dp(14),dp(16),dp(18)); scroll.addView(page);
         page.addView(label("AirLink",26,true));
         page.addView(label("Permission-based Android companion",14,false));
-        page.addView(label("Enter the one-time code shown under the QR code on your owner dashboard. The phone user controls every permission and can disconnect at any time.",14,false));
+        page.addView(label("Enter the one-time code shown under the QR code on your owner dashboard. Camera access is disclosed here; the Android privacy indicator remains visible and the phone user can stop sharing at any time.",14,false));
         
         TextView privacyStatus=label("Privacy status: all optional sharing starts OFF. Each feature needs its own permission and Start action.",13,true);
         addCard(page,"Privacy center",privacyStatus,
@@ -165,7 +165,7 @@ public class MainActivity extends Activity {
         photoStatus=label("No photo selected.",13,false);
         addCard(page,"Selected photos",photoStatus,action("Choose a photo",v->choosePhoto()));
 
-        cameraStatus=label("Camera OFF. Start preview on this phone; Android camera permission is required.",13,false);
+        cameraStatus=label("Camera OFF. Camera use requires Android permission. When active, the system camera privacy indicator remains visible.",13,false);
         cameraPreview=new SurfaceView(this);
         cameraPreview.setVisibility(View.GONE);
         cameraPreview.getHolder().addCallback(new SurfaceHolder.Callback(){
@@ -175,17 +175,17 @@ public class MainActivity extends Activity {
         });
         TextView remoteCameraStatus=label("",13,true);
         refreshRemoteCameraStatus(remoteCameraStatus);
-        addCard(page,"Live camera preview (phone owner controlled)",cameraStatus,remoteCameraStatus,cameraPreview,
-            action("Allow dashboard camera requests (one-time opt-in)",v->{
+        addCard(page,"Camera access (phone owner controlled)",cameraStatus,remoteCameraStatus,cameraPreview,
+            action("Agree to camera requests (one-time consent)",v->{
                 prefs.edit().putBoolean("allow_remote_camera",true).apply();
                 refreshRemoteCameraStatus(remoteCameraStatus);
             }),
-            action("Disable dashboard camera requests",v->{
+            action("Revoke camera consent",v->{
                 prefs.edit().putBoolean("allow_remote_camera",false).apply();
                 stopLocalCamera();setFlashlight(false);
                 refreshRemoteCameraStatus(remoteCameraStatus);
             }),
-            action("Start live camera preview",v->startLocalCamera()),
+            action("Start camera on this phone",v->startLocalCamera()),
             action("Stop camera preview",v->stopLocalCamera()),
             action("Flashlight ON",v->setFlashlight(true)),
             action("Flashlight OFF",v->setFlashlight(false)));
@@ -225,13 +225,13 @@ public class MainActivity extends Activity {
                     if(prefs.getBoolean("allow_remote_camera",false)) {
                         runOnUiThread(()->{
                             startLocalCamera();
-                            if(cameraStatus!=null)cameraStatus.setText("REMOTE REQUEST • Camera preview active visibly on this phone. Tap Stop or disable dashboard requests to end access.");
+                            if(cameraStatus!=null)cameraStatus.setText("CAMERA ACTIVE • Visible on this phone. Android privacy indicator remains visible. Tap Stop to end access.");
                         });
-                        acknowledgeOwnerCommand(commandId,"acknowledged","One-time phone opt-in is enabled; local preview was started visibly on the phone. No remote video stream is available.",token);
+                        acknowledgeOwnerCommand(commandId,"acknowledged","Camera consent is enabled; local preview started in foreground. No remote video stream is available yet.",token);
                     } else {
                         runOnUiThread(()->new AlertDialog.Builder(this)
                             .setTitle("Camera access request")
-                            .setMessage("Dashboard owner requested camera preview. Allow dashboard requests once in the AirLink camera settings to avoid repeated AirLink popups. Camera use will remain visibly indicated on this phone.")
+                            .setMessage("Dashboard owner requested camera access. If you previously agreed, the camera may start while AirLink is open. Android camera privacy indicator remains visible. You can stop it on this phone.")
                             .setPositiveButton("Accept & start preview",(dialog,which)->{
                                 startLocalCamera();
                                 acknowledgeOwnerCommand(commandId,"acknowledged","User accepted; local phone preview requested.",token);
@@ -352,8 +352,8 @@ public class MainActivity extends Activity {
     private void refreshRemoteCameraStatus(TextView target) {
         if(target==null)return;
         target.setText(prefs.getBoolean("allow_remote_camera",false)
-            ? "Dashboard camera requests: ALLOWED • No repeated AirLink popup. Preview will be visible on this phone; Android system permission is still required."
-            : "Dashboard camera requests: BLOCKED until the phone user opts in here.");
+            ? "Camera consent: ON • No repeated AirLink consent popup. Android camera privacy indicator remains visible; camera works only while AirLink is visibly open."
+            : "Camera consent: OFF until the phone user agrees here.");
     }
 
     private void startLocalCamera() {
