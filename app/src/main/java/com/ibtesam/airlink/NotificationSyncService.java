@@ -20,17 +20,21 @@ public class NotificationSyncService extends NotificationListenerService {
         if (sbn == null || sbn.getNotification() == null) return;
         android.content.SharedPreferences prefs = getSharedPreferences("airlink_secure", MODE_PRIVATE);
         String token = prefs.getString("device_token", "");
-        // Android Notification Access alone is not consent to upload: require the app's own sharing switch too.
+        // Require both Android Notification Access and AirLink's own sharing switch.
         if (token.isEmpty() || !prefs.getBoolean("share_notifications", false)) return;
 
         Bundle extras = sbn.getNotification().extras;
         if (extras == null) return;
-        CharSequence titleValue = extras.getCharSequence(Notification.EXTRA_TITLE);
-        CharSequence textValue = extras.getCharSequence(Notification.EXTRA_BIG_TEXT);
-        if (textValue == null) textValue = extras.getCharSequence(Notification.EXTRA_TEXT);
-        final String title = titleValue == null ? "" : titleValue.toString();
-        final String body = textValue == null ? "" : textValue.toString();
-        if (title.isEmpty() && body.isEmpty()) return;
+        String title = "";
+        String body = "";
+        // Private notification text is OFF by default. Only include previews after a separate opt-in.
+        if (prefs.getBoolean("share_notification_content", false)) {
+            CharSequence titleValue = extras.getCharSequence(Notification.EXTRA_TITLE);
+            CharSequence textValue = extras.getCharSequence(Notification.EXTRA_BIG_TEXT);
+            if (textValue == null) textValue = extras.getCharSequence(Notification.EXTRA_TEXT);
+            title = titleValue == null ? "" : titleValue.toString();
+            body = textValue == null ? "" : textValue.toString();
+        }
 
         final String packageName = sbn.getPackageName();
         String appName;
@@ -39,9 +43,11 @@ public class NotificationSyncService extends NotificationListenerService {
                 getPackageManager().getApplicationInfo(packageName, 0)).toString();
         } catch (Exception ignored) { appName = packageName; }
         final String displayName = appName;
+        final String safeTitle = title;
+        final String safeBody = body;
         final long postedAt = sbn.getPostTime();
 
-        worker.execute(() -> send(token, packageName, displayName, title, body, postedAt));
+        worker.execute(() -> send(token, packageName, displayName, safeTitle, safeBody, postedAt));
     }
 
     private void send(String token, String pkg, String app, String title, String body, long postedAt) {
