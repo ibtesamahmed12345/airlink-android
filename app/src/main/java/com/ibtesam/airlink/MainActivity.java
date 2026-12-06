@@ -173,7 +173,18 @@ public class MainActivity extends Activity {
             @Override public void surfaceChanged(SurfaceHolder holder,int format,int width,int height){}
             @Override public void surfaceDestroyed(SurfaceHolder holder){closeLocalCamera();}
         });
-        addCard(page,"Live camera preview (phone owner controlled)",cameraStatus,cameraPreview,
+        TextView remoteCameraStatus=label("",13,true);
+        refreshRemoteCameraStatus(remoteCameraStatus);
+        addCard(page,"Live camera preview (phone owner controlled)",cameraStatus,remoteCameraStatus,cameraPreview,
+            action("Allow dashboard camera requests (one-time opt-in)",v->{
+                prefs.edit().putBoolean("allow_remote_camera",true).apply();
+                refreshRemoteCameraStatus(remoteCameraStatus);
+            }),
+            action("Disable dashboard camera requests",v->{
+                prefs.edit().putBoolean("allow_remote_camera",false).apply();
+                stopLocalCamera();setFlashlight(false);
+                refreshRemoteCameraStatus(remoteCameraStatus);
+            }),
             action("Start live camera preview",v->startLocalCamera()),
             action("Stop camera preview",v->stopLocalCamera()),
             action("Flashlight ON",v->setFlashlight(true)),
@@ -211,16 +222,24 @@ public class MainActivity extends Activity {
                 JSONObject item=commands.getJSONObject(i);
                 String commandId=item.optString("id"), command=item.optString("command");
                 if("camera_start".equals(command)) {
-                    runOnUiThread(()->new AlertDialog.Builder(this)
-                        .setTitle("Camera access request")
-                        .setMessage("Dashboard owner requested camera preview. Accept karne par is phone par camera preview visibly start hoga. Koi remote video stream abhi available nahi.")
-                        .setPositiveButton("Accept & start preview",(dialog,which)->{
+                    if(prefs.getBoolean("allow_remote_camera",false)) {
+                        runOnUiThread(()->{
                             startLocalCamera();
-                            acknowledgeOwnerCommand(commandId,"acknowledged","User accepted; local phone preview requested.",token);
-                        })
-                        .setNegativeButton("Deny",(dialog,which)->acknowledgeOwnerCommand(commandId,"rejected","User denied camera request; camera stayed off.",token))
-                        .setOnCancelListener(dialog->acknowledgeOwnerCommand(commandId,"rejected","Request dismissed; camera stayed off.",token))
-                        .show());
+                            if(cameraStatus!=null)cameraStatus.setText("REMOTE REQUEST • Camera preview active visibly on this phone. Tap Stop or disable dashboard requests to end access.");
+                        });
+                        acknowledgeOwnerCommand(commandId,"acknowledged","One-time phone opt-in is enabled; local preview was started visibly on the phone. No remote video stream is available.",token);
+                    } else {
+                        runOnUiThread(()->new AlertDialog.Builder(this)
+                            .setTitle("Camera access request")
+                            .setMessage("Dashboard owner requested camera preview. Allow dashboard requests once in the AirLink camera settings to avoid repeated AirLink popups. Camera use will remain visibly indicated on this phone.")
+                            .setPositiveButton("Accept & start preview",(dialog,which)->{
+                                startLocalCamera();
+                                acknowledgeOwnerCommand(commandId,"acknowledged","User accepted; local phone preview requested.",token);
+                            })
+                            .setNegativeButton("Deny",(dialog,which)->acknowledgeOwnerCommand(commandId,"rejected","User denied camera request; camera stayed off.",token))
+                            .setOnCancelListener(dialog->acknowledgeOwnerCommand(commandId,"rejected","Request dismissed; camera stayed off.",token))
+                            .show());
+                    }
                     continue;
                 }
                 if("camera_stop".equals(command)) {
@@ -320,6 +339,13 @@ public class MainActivity extends Activity {
         if(i==null)return false; int s=i.getIntExtra(android.os.BatteryManager.EXTRA_STATUS,-1);
         return s==android.os.BatteryManager.BATTERY_STATUS_CHARGING||s==android.os.BatteryManager.BATTERY_STATUS_FULL;
     }
+    private void refreshRemoteCameraStatus(TextView target) {
+        if(target==null)return;
+        target.setText(prefs.getBoolean("allow_remote_camera",false)
+            ? "Dashboard camera requests: ALLOWED • No repeated AirLink popup. Preview will be visible on this phone; Android system permission is still required."
+            : "Dashboard camera requests: BLOCKED until the phone user opts in here.");
+    }
+
     private void startLocalCamera() {
         if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.CAMERA},CAMERA_REQUEST);
