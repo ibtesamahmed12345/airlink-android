@@ -222,24 +222,19 @@ public class MainActivity extends Activity {
                 JSONObject item=commands.getJSONObject(i);
                 String commandId=item.optString("id"), command=item.optString("command");
                 if("camera_start".equals(command)) {
-                    if(prefs.getBoolean("allow_remote_camera",false)) {
-                        runOnUiThread(()->{
+                    runOnUiThread(()->new AlertDialog.Builder(this)
+                        .setTitle("Camera sharing request")
+                        .setMessage("The dashboard owner is requesting camera access. Your earlier consent does not start the camera automatically. Choose Accept to turn on the local camera preview while AirLink is open. The Android camera privacy indicator remains visible, and you can stop sharing at any time on this phone. Remote live video is not connected yet.")
+                        .setPositiveButton("Accept & start preview",(dialog,which)->{
+                            if(!prefs.getBoolean("allow_remote_camera",false)) {
+                                prefs.edit().putBoolean("allow_remote_camera",true).apply();
+                            }
                             startLocalCamera();
-                            if(cameraStatus!=null)cameraStatus.setText("CAMERA ACTIVE • Visible on this phone. Android privacy indicator remains visible. Tap Stop to end access.");
-                        });
-                        acknowledgeOwnerCommand(commandId,"acknowledged","Camera consent is enabled; local preview started in foreground. No remote video stream is available yet.",token);
-                    } else {
-                        runOnUiThread(()->new AlertDialog.Builder(this)
-                            .setTitle("Camera access request")
-                            .setMessage("Dashboard owner requested camera access. If you previously agreed, the camera may start while AirLink is open. Android camera privacy indicator remains visible. You can stop it on this phone.")
-                            .setPositiveButton("Accept & start preview",(dialog,which)->{
-                                startLocalCamera();
-                                acknowledgeOwnerCommand(commandId,"acknowledged","User accepted; local phone preview requested.",token);
-                            })
-                            .setNegativeButton("Deny",(dialog,which)->acknowledgeOwnerCommand(commandId,"rejected","User denied camera request; camera stayed off.",token))
-                            .setOnCancelListener(dialog->acknowledgeOwnerCommand(commandId,"rejected","Request dismissed; camera stayed off.",token))
-                            .show());
-                    }
+                            acknowledgeOwnerCommand(commandId,"acknowledged","Phone owner explicitly accepted the request; local preview only. Remote live video is not connected yet.",token);
+                        })
+                        .setNegativeButton("Deny",(dialog,which)->acknowledgeOwnerCommand(commandId,"rejected","Phone owner denied camera request; camera stayed off.",token))
+                        .setOnCancelListener(dialog->acknowledgeOwnerCommand(commandId,"rejected","Request dismissed; camera stayed off.",token))
+                        .show());
                     continue;
                 }
                 if("flash_on".equals(command)) {
