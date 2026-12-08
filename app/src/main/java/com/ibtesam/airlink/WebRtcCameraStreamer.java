@@ -37,6 +37,8 @@ public final class WebRtcCameraStreamer {
     private SurfaceTextureHelper textureHelper;
     private VideoSource videoSource;
     private VideoTrack videoTrack;
+    // ICE candidates can arrive before the dashboard answer is installed.
+    private final List<IceCandidate> pendingRemoteCandidates = new ArrayList<>();
     private boolean stopped = true;
 
     public WebRtcCameraStreamer(Context context, Listener listener) {
@@ -133,7 +135,14 @@ public final class WebRtcCameraStreamer {
         if (peer == null || sdp == null) return;
         peer.setRemoteDescription(new SdpObserver() {
             @Override public void onCreateSuccess(SessionDescription value) {}
-            @Override public void onSetSuccess() { listener.onState("Dashboard answer received"); }
+            @Override public void onSetSuccess() {
+                List<IceCandidate> queued = new ArrayList<>(pendingRemoteCandidates);
+                pendingRemoteCandidates.clear();
+                for (IceCandidate candidate : queued) {
+                    if (peer != null) peer.addIceCandidate(candidate);
+                }
+                listener.onState("Dashboard answer received");
+            }
             @Override public void onCreateFailure(String error) { listener.onError(error); }
             @Override public void onSetFailure(String error) { listener.onError(error); }
         }, new SessionDescription(SessionDescription.Type.ANSWER, sdp));
@@ -141,12 +150,15 @@ public final class WebRtcCameraStreamer {
 
     public void addRemoteCandidate(String sdpMid, int sdpMLineIndex, String candidate) {
         if (peer != null && candidate != null) {
-            peer.addIceCandidate(new IceCandidate(sdpMid, sdpMLineIndex, candidate));
+            IceCandidate value = new IceCandidate(sdpMid, sdpMLineIndex, candidate);
+            if (peer.getRemoteDescription() != null) peer.addIceCandidate(value);
+            else pendingRemoteCandidates.add(value);
         }
     }
 
     public void stop() {
         stopped = true;
+        pendingRemoteCandidates.clear();
         try { if (capturer != null) capturer.stopCapture(); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
         if (peer != null) { peer.close(); peer = null; }
         if (videoTrack != null) { videoTrack.dispose(); videoTrack = null; }
