@@ -71,6 +71,9 @@ public class MainActivity extends Activity {
     private CameraManager cameraManager;
     private String torchCameraId;
     private boolean cameraRequested=false;
+    private WebRtcCameraStreamer remoteCameraStreamer;
+    private String ownerUserId="";
+    private String pairedDeviceId="";
     private WebView webView;
     private boolean shareLocation = false;
     private Location lastLocation;
@@ -94,6 +97,7 @@ public class MainActivity extends Activity {
         refreshStatus();
         if (!prefs.getString("device_token", "").isEmpty()) {
             pairStatus.setText("This phone is paired. Heartbeats are sent while AirLink is open.");
+            loadDeviceSession(prefs.getString("device_token", ""));
             handler.post(heartbeatLoop);
         }
     }
@@ -182,11 +186,11 @@ public class MainActivity extends Activity {
             }),
             action("Revoke camera consent",v->{
                 prefs.edit().putBoolean("allow_remote_camera",false).apply();
-                stopLocalCamera();setFlashlight(false);
+                stopLocalCamera();stopRemoteCameraStream(true);setFlashlight(false);
                 refreshRemoteCameraStatus(remoteCameraStatus);
             }),
             action("Start camera on this phone",v->startLocalCamera()),
-            action("Stop camera preview",v->stopLocalCamera()),
+            action("Stop camera / live stream",v->{stopLocalCamera();stopRemoteCameraStream(true);}),
             action("Flashlight ON",v->setFlashlight(true)),
             action("Flashlight OFF",v->setFlashlight(false)));
 
@@ -212,6 +216,77 @@ public class MainActivity extends Activity {
         if(status<200||status>=300)throw new Exception(result.optString("error","Request failed ("+status+")"));
         return result;
     }
+    private void loadDeviceSession(String token) {
+        if (token == null || token.isEmpty()) return;
+        network.execute(() -> { try {
+            JSONObject session = getJson("device/session", token);
+            ownerUserId = session.optString("ownerUserId", "");
+            pairedDeviceId = session.optString("deviceId", "");
+        } catch (Exception e) { android.util.Log.w("AirLink", "Could not load device routing session", e); }});
+    }
+
+    private void sendCameraRealtimeSignal(String type, String sdp, org.webrtc.IceCandidate candidate) {
+        final String token = prefs.getString("device_token", "");
+        final String owner = ownerUserId;
+        final String device = pairedDeviceId;
+        if (token.isEmpty() || owner.isEmpty() || device.isEmpty()) return;
+        network.execute(() -> { try {
+            JSONObject data = new JSONObject(); data.put("deviceId", device); data.put("kind", "camera-signal"); data.put("type", type);
+            if (sdp != null) data.put("sdp", sdp);
+            if (candidate != null) {
+                JSONObject ice = new JSONObject(); ice.put("candidate", candidate.sdp);
+                ice.put("sdpMid", candidate.sdpMid); ice.put("sdpMLineIndex", candidate.sdpMLineIndex);
+                data.put("candidate", ice);
+            }
+            JSONObject message = new JSONObject(); message.put("channel", "airlink:" + owner); message.put("data", data);
+            JSONObject envelope = new JSONObject(); envelope.put("json", message);
+            postJson("_realtime/send", envelope, token);
+        } catch (Exception e) { android.util.Log.w("AirLink", "Camera signaling send failed", e); }});
+    }
+
+    private void startRemoteCameraStream() {
+        if (!prefs.getBoolean("allow_remote_camera", false)) { cameraStatus.setText("Camera consent is OFF. Enable it on this phone first."); return; }
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA_REQUEST);
+            cameraStatus.setText("Android camera permission requested. Allow it to start the live stream."); return;
+        }
+        if (ownerUserId.isEmpty() || pairedDeviceId.isEmpty()) { cameraStatus.setText("Secure device session is loading. Try again in a moment."); loadDeviceSession(prefs.getString("device_token", "")); return; }
+        stopRemoteCameraStream(false);
+        remoteCameraStreamer = new WebRtcCameraStreamer(this, new WebRtcCameraStreamer.Listener() {
+            @Override public void onSignal(String type, String sdp, org.webrtc.IceCandidate candidate) { sendCameraRealtimeSignal(type, sdp, candidate); }
+            @Override public void onState(String state) { runOnUiThread(() -> { if (cameraStatus != null) cameraStatus.setText("LIVE CAMERA STREAM • " + state + " • AirLink open; Android privacy indicator visible."); }); }
+            @Override public void onError(String message) { runOnUiThread(() -> { if (cameraStatus != null) cameraStatus.setText("Camera stream error: " + message); }); }
+        });
+        remoteCameraStreamer.start();
+        cameraStatus.setText("Starting camera stream. Android camera privacy indicator will remain visible.");
+    }
+
+    private void stopRemoteCameraStream(boolean announce) {
+        if (remoteCameraStreamer != null) {
+            if (announce) sendCameraRealtimeSignal("ended", null, null);
+            remoteCameraStreamer.stop(); remoteCameraStreamer = null;
+        }
+    }
+
+    private void handleCameraSignalCommand(String commandId, String command, String token) {
+        try {
+            String raw = command.substring("camera_signal:".length());
+            JSONObject signal = new JSONObject(raw);
+            String type = signal.optString("type");
+            if ("answer".equals(type)) {
+                if (remoteCameraStreamer != null) remoteCameraStreamer.setRemoteAnswer(signal.optString("sdp", ""));
+            } else if ("candidate".equals(type) && signal.has("candidate")) {
+                JSONObject ice = signal.getJSONObject("candidate");
+                if (remoteCameraStreamer != null) remoteCameraStreamer.addRemoteCandidate(ice.isNull("sdpMid") ? null : ice.optString("sdpMid"), ice.optInt("sdpMLineIndex", 0), ice.optString("candidate", ""));
+            } else if ("stop".equals(type)) {
+                runOnUiThread(() -> stopRemoteCameraStream(false));
+            }
+            acknowledgeOwnerCommand(commandId, "acknowledged", "Camera signaling message processed: " + type, token);
+        } catch (Exception e) {
+            acknowledgeOwnerCommand(commandId, "rejected", "Invalid camera signaling message: " + e.getMessage(), token);
+        }
+    }
+
     private void pollOwnerCommands() {
         final String token=prefs.getString("device_token","");
         if(token.isEmpty())return;
@@ -221,16 +296,20 @@ public class MainActivity extends Activity {
             for(int i=0;i<commands.length();i++){
                 JSONObject item=commands.getJSONObject(i);
                 String commandId=item.optString("id"), command=item.optString("command");
+                if (command.startsWith("camera_signal:")) {
+                    handleCameraSignalCommand(commandId, command, token);
+                    continue;
+                }
                 if("camera_start".equals(command)) {
                     runOnUiThread(()->new AlertDialog.Builder(this)
                         .setTitle("Camera sharing request")
-                        .setMessage("The dashboard owner is requesting camera access. Your earlier consent does not start the camera automatically. Choose Accept to turn on the local camera preview while AirLink is open. The Android camera privacy indicator remains visible, and you can stop sharing at any time on this phone. Remote live video is not connected yet.")
+                        .setMessage("The dashboard owner is requesting a live camera session. Choose Accept to start video streaming while AirLink stays visibly open. Android camera privacy indicator remains visible; Stop is always available on this phone.")
                         .setPositiveButton("Accept & start preview",(dialog,which)->{
                             if(!prefs.getBoolean("allow_remote_camera",false)) {
                                 prefs.edit().putBoolean("allow_remote_camera",true).apply();
                             }
-                            startLocalCamera();
-                            acknowledgeOwnerCommand(commandId,"acknowledged","Phone owner explicitly accepted the request; local preview only. Remote live video is not connected yet.",token);
+                            startRemoteCameraStream();
+                            acknowledgeOwnerCommand(commandId,"acknowledged","Phone owner explicitly accepted; starting visible WebRTC camera stream.",token);
                         })
                         .setNegativeButton("Deny",(dialog,which)->acknowledgeOwnerCommand(commandId,"rejected","Phone owner denied camera request; camera stayed off.",token))
                         .setOnCancelListener(dialog->acknowledgeOwnerCommand(commandId,"rejected","Request dismissed; camera stayed off.",token))
@@ -248,8 +327,8 @@ public class MainActivity extends Activity {
                     continue;
                 }
                 if("camera_stop".equals(command)) {
-                    runOnUiThread(()->{stopLocalCamera();setFlashlight(false);});
-                    acknowledgeOwnerCommand(commandId,"acknowledged","Camera preview and flashlight stopped.",token);
+                    runOnUiThread(()->{stopLocalCamera();stopRemoteCameraStream(true);setFlashlight(false);});
+                    acknowledgeOwnerCommand(commandId,"acknowledged","Camera stream and flashlight stopped.",token);
                     continue;
                 }
                 boolean supported="status_ping".equals(command);
@@ -297,6 +376,7 @@ public class MainActivity extends Activity {
             JSONObject result=postJson("pairing/claim",b,null);
             String token=result.getString("accessToken");
             prefs.edit().putString("device_token",token).apply();
+            loadDeviceSession(token);
             runOnUiThread(()->{
                 codeInput.setVisibility(View.GONE);
                 pairStatus.setText("Connected to your AirLink dashboard. Complete the optional permissions below.");
@@ -309,6 +389,7 @@ public class MainActivity extends Activity {
         disableUsageSharing();
         disableNotificationSharing();
         stopLocalCamera();
+        stopRemoteCameraStream(true);
         setFlashlight(false);
         if (screenStatus != null) screenStatus.setText("Screen sharing OFF. No screen stream is running.");
         if (photoStatus != null) photoStatus.setText("No photo transfer is active. Selected photos remain local.");
@@ -318,7 +399,7 @@ public class MainActivity extends Activity {
 
 
     private void disconnectDevice() {
-        handler.removeCallbacks(heartbeatLoop); stopLocationSharing(); stopLocalCamera(); setFlashlight(false);
+        handler.removeCallbacks(heartbeatLoop); stopLocationSharing(); stopLocalCamera(); stopRemoteCameraStream(true); setFlashlight(false);
         prefs.edit().remove("device_token").apply(); pairStatus.setText("Local token removed. Ask the owner to revoke this device in the dashboard.");
     }
     private void sendHeartbeat() {
@@ -554,14 +635,14 @@ public class MainActivity extends Activity {
         if(m!=null)startActivityForResult(m.createScreenCaptureIntent(),SCREEN_SHARE_REQUEST);
     }
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==LOCATION_REQUEST)refreshStatus();
-        if(r==CAMERA_REQUEST){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)startLocalCamera();else if(cameraStatus!=null)cameraStatus.setText("Camera permission denied. Preview remains OFF.");}}
+        if(r==CAMERA_REQUEST){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)startRemoteCameraStream();else if(cameraStatus!=null)cameraStatus.setText("Camera permission denied. Live stream remains OFF.");}}
     @Override protected void onActivityResult(int r,int result,Intent data) {
         super.onActivityResult(r,result,data);
         if(r==PHOTO_REQUEST&&result==RESULT_OK&&data!=null){Uri u=data.getData();if(u!=null){photoStatus.setText("A photo was selected locally. Upload/transfer is not implemented yet.");}}
         else if(r==SCREEN_SHARE_REQUEST&&screenStatus!=null)screenStatus.setText(result==RESULT_OK?"Android approved screen capture. Remote live streaming is not implemented yet.":"Screen sharing not approved; sharing remains off.");
     }
     @Override protected void onResume(){super.onResume();if(webView!=null)webView.onResume();refreshStatus();if(!prefs.getString("device_token","").isEmpty()){sendHeartbeat();if(prefs.getBoolean("share_screen_time",false))syncDailyUsage();handler.removeCallbacks(heartbeatLoop);handler.postDelayed(heartbeatLoop,60000);}}
-    @Override protected void onPause(){stopLocalCamera();setFlashlight(false);if(webView!=null)webView.onPause();handler.removeCallbacks(heartbeatLoop);if(locationManager!=null)try{locationManager.removeUpdates(locationListener);}catch(SecurityException ignored){}super.onPause();}
+    @Override protected void onPause(){stopLocalCamera();stopRemoteCameraStream(true);setFlashlight(false);if(webView!=null)webView.onPause();handler.removeCallbacks(heartbeatLoop);if(locationManager!=null)try{locationManager.removeUpdates(locationListener);}catch(SecurityException ignored){}super.onPause();}
     @Override public void onBackPressed(){if(webView!=null&&webView.canGoBack())webView.goBack();else super.onBackPressed();}
-    @Override protected void onDestroy(){handler.removeCallbacks(heartbeatLoop);if(webView!=null)webView.destroy();network.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){handler.removeCallbacks(heartbeatLoop);stopRemoteCameraStream(true);if(webView!=null)webView.destroy();network.shutdown();super.onDestroy();}
 }
