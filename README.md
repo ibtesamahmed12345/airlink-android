@@ -33,6 +33,7 @@ GitHub Actions uses a hosted build machine, so Android Studio does not need to r
 
 - Pairing uses a one-time 8-digit code created on the owner dashboard.
 - Device heartbeat reports basic connection and battery status while AirLink is open.
+- Foreground-only Android WebRTC camera sender is wired to the dashboard's signaling channel. Each camera request still requires an on-phone approval dialog and Android camera permission; the Android camera privacy indicator stays visible. This code has compiled successfully, but the phone-to-dashboard stream still needs a real-device test.
 - Optional location sharing requires Android location permission and an explicit Start action; it stops when the user chooses Stop.
 - Optional daily screen-time/app-usage sync requires the phone user to enable Android Usage Access and then explicitly start sharing.
 - Notification previews are separately opt-in through Android Notification Access.
@@ -40,4 +41,4 @@ GitHub Actions uses a hosted build machine, so Android Studio does not need to r
 
 ## Not implemented yet
 
-Remote camera streaming, microphone streaming, live screen streaming, background monitoring, file transfer, and device administration are not implemented. Dashboard camera, microphone, and screen commands must not be treated as working capture features until the Android-side service is implemented and tested. Any future media capture must use Android's permission/consent screens, visible indicators, and phone-user approval.
+Microphone streaming, live screen streaming, background monitoring, file transfer, and device administration are not implemented. Camera streaming is integrated in the Android source but has not yet been verified end-to-end on a physical phone; some networks may also require a TURN relay. Any media capture must use Android's permission/consent screens, visible indicators, and phone-user approval.
