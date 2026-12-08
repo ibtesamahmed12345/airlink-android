@@ -254,6 +254,53 @@ public class MainActivity extends Activity {
         } catch (Exception e) { android.util.Log.w("AirLink", "Camera signaling send failed", e); }});
     }
 
+    private void sendAudioRealtimeSignal(String type, String sdp, org.webrtc.IceCandidate candidate) {
+        final String token=prefs.getString("device_token",""), owner=ownerUserId, device=pairedDeviceId;
+        if(token.isEmpty()||owner.isEmpty()||device.isEmpty())return;
+        network.execute(()->{try{
+            JSONObject data=new JSONObject();data.put("deviceId",device);data.put("kind","audio-signal");data.put("type",type);
+            if(sdp!=null)data.put("sdp",sdp);
+            if(candidate!=null){JSONObject ice=new JSONObject();ice.put("candidate",candidate.sdp);ice.put("sdpMid",candidate.sdpMid);ice.put("sdpMLineIndex",candidate.sdpMLineIndex);data.put("candidate",ice);}
+            JSONObject message=new JSONObject();message.put("channel","airlink:"+owner);message.put("data",data);
+            JSONObject envelope=new JSONObject();envelope.put("json",message);postJson("_realtime/send",envelope,token);
+        }catch(Exception e){android.util.Log.w("AirLink","Audio signaling send failed",e);}});
+    }
+
+    private void startRemoteAudioStream() {
+        if(!prefs.getBoolean("allow_remote_audio",false)){if(audioStatus!=null)audioStatus.setText("Microphone consent is OFF. Enable it on this phone first.");return;}
+        if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},AUDIO_REQUEST);
+            if(audioStatus!=null)audioStatus.setText("Android microphone permission requested. Allow it to start live audio.");return;
+        }
+        if(ownerUserId.isEmpty()||pairedDeviceId.isEmpty()){if(audioStatus!=null)audioStatus.setText("Secure device session is loading. Try again in a moment.");loadDeviceSession(prefs.getString("device_token",""));return;}
+        stopRemoteAudioStream(false);
+        remoteAudioStreamer=new WebRtcAudioStreamer(this,new WebRtcAudioStreamer.Listener(){
+            @Override public void onSignal(String type,String sdp,org.webrtc.IceCandidate candidate){sendAudioRealtimeSignal(type,sdp,candidate);}
+            @Override public void onState(String state){runOnUiThread(()->{if(audioStatus!=null)audioStatus.setText("LIVE MICROPHONE • "+state+" • AirLink open; Android mic indicator visible.");});}
+            @Override public void onError(String message){runOnUiThread(()->{if(audioStatus!=null)audioStatus.setText("Audio stream error: "+message);});}
+        });
+        remoteAudioStreamer.start();
+        handler.removeCallbacks(cameraCommandLoop);handler.postDelayed(cameraCommandLoop,2500);
+        if(audioStatus!=null)audioStatus.setText("Starting microphone stream. Android microphone privacy indicator will remain visible.");
+    }
+
+    private void stopRemoteAudioStream(boolean announce) {
+        if(remoteAudioStreamer!=null){if(announce)sendAudioRealtimeSignal("ended",null,null);remoteAudioStreamer.stop();remoteAudioStreamer=null;}
+        if(remoteCameraStreamer==null)handler.removeCallbacks(cameraCommandLoop);
+        if(audioStatus!=null)audioStatus.setText("Microphone stream OFF.");
+    }
+
+    private void handleAudioSignalCommand(String commandId,String command,String token) {
+        try{
+            JSONObject signal=new JSONObject(command.substring("audio_signal:".length()));
+            String type=signal.optString("type");
+            if("answer".equals(type)){if(remoteAudioStreamer!=null)remoteAudioStreamer.setRemoteAnswer(signal.optString("sdp",""));}
+            else if("candidate".equals(type)&&signal.has("candidate")){JSONObject ice=signal.getJSONObject("candidate");if(remoteAudioStreamer!=null)remoteAudioStreamer.addRemoteCandidate(ice.isNull("sdpMid")?null:ice.optString("sdpMid"),ice.optInt("sdpMLineIndex",0),ice.optString("candidate",""));}
+            else if("stop".equals(type))runOnUiThread(()->stopRemoteAudioStream(false));
+            acknowledgeOwnerCommand(commandId,"acknowledged","Audio signaling message processed: "+type,token);
+        }catch(Exception e){acknowledgeOwnerCommand(commandId,"rejected","Invalid audio signaling message: "+e.getMessage(),token);}
+    }
+
     private void startRemoteCameraStream() {
         if (!prefs.getBoolean("allow_remote_camera", false)) { cameraStatus.setText("Camera consent is OFF. Enable it on this phone first."); return; }
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
