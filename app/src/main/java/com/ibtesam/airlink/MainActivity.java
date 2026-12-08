@@ -59,19 +59,21 @@ public class MainActivity extends Activity {
     private static final int PHOTO_REQUEST = 42;
     private static final int SCREEN_SHARE_REQUEST = 43;
     private static final int CAMERA_REQUEST = 44;
+    private static final int AUDIO_REQUEST = 45;
     private static final String API = "https://ibtesamspy105.floot.app/_api/";
     private static final String HOME_URL = "https://ibtesamspy105.floot.app";
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private final Handler handler = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
     private EditText codeInput;
-    private TextView pairStatus, locationStatus, usageStatus, photoStatus, screenStatus, notificationStatus, cameraStatus;
+    private TextView pairStatus, locationStatus, usageStatus, photoStatus, screenStatus, notificationStatus, cameraStatus, audioStatus;
     private SurfaceView cameraPreview;
     private Camera previewCamera;
     private CameraManager cameraManager;
     private String torchCameraId;
     private boolean cameraRequested=false;
     private WebRtcCameraStreamer remoteCameraStreamer;
+    private WebRtcAudioStreamer remoteAudioStreamer;
     private String ownerUserId="";
     private String pairedDeviceId="";
     private WebView webView;
@@ -81,7 +83,7 @@ public class MainActivity extends Activity {
 
     private final Runnable cameraCommandLoop = new Runnable() {
         @Override public void run() {
-            if (remoteCameraStreamer == null || isFinishing()) return;
+            if ((remoteCameraStreamer == null && remoteAudioStreamer == null) || isFinishing()) return;
             pollOwnerCommands();
             handler.postDelayed(this, 2500);
         }
@@ -92,7 +94,7 @@ public class MainActivity extends Activity {
             if (shareLocation && hasLocationPermission()) startLocationUpdates();
             sendHeartbeat();
             if (prefs.getBoolean("share_screen_time", false)) syncDailyUsage();
-            if (remoteCameraStreamer == null) pollOwnerCommands();
+            if (remoteCameraStreamer == null && remoteAudioStreamer == null) pollOwnerCommands();
             handler.postDelayed(this, 15000);
         }
     };
