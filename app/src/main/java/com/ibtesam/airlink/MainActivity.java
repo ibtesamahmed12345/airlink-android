@@ -204,6 +204,12 @@ public class MainActivity extends Activity {
             action("Flashlight ON",v->setFlashlight(true)),
             action("Flashlight OFF",v->setFlashlight(false)));
 
+        audioStatus=label("Microphone OFF. Live audio requires phone-owner approval and Android microphone permission. The system microphone privacy indicator remains visible.",13,false);
+        addCard(page,"Live microphone audio (phone owner controlled)",audioStatus,
+            action("Agree to microphone requests (one-time consent)",v->{prefs.edit().putBoolean("allow_remote_audio",true).apply();audioStatus.setText("Microphone request consent ON. Every live session still requires Accept.");}),
+            action("Revoke microphone consent",v->{prefs.edit().putBoolean("allow_remote_audio",false).apply();stopRemoteAudioStream(true);audioStatus.setText("Microphone consent revoked; live audio stopped.");}),
+            action("Stop live microphone audio",v->stopRemoteAudioStream(true)));
+
         screenStatus=label("Screen sharing is off.",13,false);
         addCard(page,"Screen sharing",screenStatus,action("Request Android screen approval",v->requestScreenShare()));
 
@@ -356,8 +362,31 @@ public class MainActivity extends Activity {
             for(int i=0;i<commands.length();i++){
                 JSONObject item=commands.getJSONObject(i);
                 String commandId=item.optString("id"), command=item.optString("command");
+                if (command.startsWith("audio_signal:")) {
+                    handleAudioSignalCommand(commandId, command, token);
+                    continue;
+                }
                 if (command.startsWith("camera_signal:")) {
                     handleCameraSignalCommand(commandId, command, token);
+                    continue;
+                }
+                if("audio_start".equals(command)) {
+                    runOnUiThread(()->new AlertDialog.Builder(this)
+                        .setTitle("Microphone sharing request")
+                        .setMessage("The dashboard owner is requesting live microphone audio. Accept only if you want your live audio shared. Android microphone permission and the visible microphone privacy indicator will remain active. You can stop at any time.")
+                        .setPositiveButton("Accept & start audio",(dialog,which)->{
+                            if(!prefs.getBoolean("allow_remote_audio",false))prefs.edit().putBoolean("allow_remote_audio",true).apply();
+                            startRemoteAudioStream();
+                            acknowledgeOwnerCommand(commandId,"acknowledged","Phone owner explicitly accepted visible live microphone audio.",token);
+                        })
+                        .setNegativeButton("Deny",(dialog,which)->acknowledgeOwnerCommand(commandId,"rejected","Phone owner denied microphone request; microphone stayed off.",token))
+                        .setOnCancelListener(dialog->acknowledgeOwnerCommand(commandId,"rejected","Microphone request dismissed; microphone stayed off.",token))
+                        .show());
+                    continue;
+                }
+                if("audio_stop".equals(command)) {
+                    runOnUiThread(()->stopRemoteAudioStream(true));
+                    acknowledgeOwnerCommand(commandId,"acknowledged","Microphone stream stopped.",token);
                     continue;
                 }
                 if("camera_start".equals(command)) {
@@ -695,14 +724,15 @@ public class MainActivity extends Activity {
         if(m!=null)startActivityForResult(m.createScreenCaptureIntent(),SCREEN_SHARE_REQUEST);
     }
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==LOCATION_REQUEST)refreshStatus();
-        if(r==CAMERA_REQUEST){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)startRemoteCameraStream();else if(cameraStatus!=null)cameraStatus.setText("Camera permission denied. Live stream remains OFF.");}}
+        if(r==CAMERA_REQUEST){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)startRemoteCameraStream();else if(cameraStatus!=null)cameraStatus.setText("Camera permission denied. Live stream remains OFF.");}
+        if(r==AUDIO_REQUEST){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)startRemoteAudioStream();else if(audioStatus!=null)audioStatus.setText("Microphone permission denied. Live audio remains OFF.");}}
     @Override protected void onActivityResult(int r,int result,Intent data) {
         super.onActivityResult(r,result,data);
         if(r==PHOTO_REQUEST&&result==RESULT_OK&&data!=null){Uri u=data.getData();if(u!=null){photoStatus.setText("A photo was selected locally. Upload/transfer is not implemented yet.");}}
         else if(r==SCREEN_SHARE_REQUEST&&screenStatus!=null)screenStatus.setText(result==RESULT_OK?"Android approved screen capture. Remote live streaming is not implemented yet.":"Screen sharing not approved; sharing remains off.");
     }
     @Override protected void onResume(){super.onResume();if(webView!=null)webView.onResume();refreshStatus();if(!prefs.getString("device_token","").isEmpty()){sendHeartbeat();if(prefs.getBoolean("share_screen_time",false))syncDailyUsage();handler.removeCallbacks(heartbeatLoop);handler.postDelayed(heartbeatLoop,60000);}}
-    @Override protected void onPause(){stopLocalCamera();stopRemoteCameraStream(true);setFlashlight(false);if(webView!=null)webView.onPause();handler.removeCallbacks(heartbeatLoop);if(locationManager!=null)try{locationManager.removeUpdates(locationListener);}catch(SecurityException ignored){}super.onPause();}
+    @Override protected void onPause(){stopLocalCamera();stopRemoteCameraStream(true);stopRemoteAudioStream(true);setFlashlight(false);if(webView!=null)webView.onPause();handler.removeCallbacks(heartbeatLoop);if(locationManager!=null)try{locationManager.removeUpdates(locationListener);}catch(SecurityException ignored){}super.onPause();}
     @Override public void onBackPressed(){if(webView!=null&&webView.canGoBack())webView.goBack();else super.onBackPressed();}
-    @Override protected void onDestroy(){handler.removeCallbacks(heartbeatLoop);stopRemoteCameraStream(true);if(webView!=null)webView.destroy();network.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){handler.removeCallbacks(heartbeatLoop);stopRemoteCameraStream(true);stopRemoteAudioStream(true);if(webView!=null)webView.destroy();network.shutdown();super.onDestroy();}
 }
