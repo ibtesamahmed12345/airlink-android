@@ -79,12 +79,20 @@ public class MainActivity extends Activity {
     private Location lastLocation;
     private LocationManager locationManager;
 
+    private final Runnable cameraCommandLoop = new Runnable() {
+        @Override public void run() {
+            if (remoteCameraStreamer == null || isFinishing()) return;
+            pollOwnerCommands();
+            handler.postDelayed(this, 2500);
+        }
+    };
+
     private final Runnable heartbeatLoop = new Runnable() {
         @Override public void run() {
             if (shareLocation && hasLocationPermission()) startLocationUpdates();
             sendHeartbeat();
             if (prefs.getBoolean("share_screen_time", false)) syncDailyUsage();
-            pollOwnerCommands();
+            if (remoteCameraStreamer == null) pollOwnerCommands();
             handler.postDelayed(this, 15000);
         }
     };
@@ -258,10 +266,13 @@ public class MainActivity extends Activity {
             @Override public void onError(String message) { runOnUiThread(() -> { if (cameraStatus != null) cameraStatus.setText("Camera stream error: " + message); }); }
         });
         remoteCameraStreamer.start();
+        handler.removeCallbacks(cameraCommandLoop);
+        handler.postDelayed(cameraCommandLoop, 2500);
         cameraStatus.setText("Starting camera stream. Android camera privacy indicator will remain visible.");
     }
 
     private void stopRemoteCameraStream(boolean announce) {
+        handler.removeCallbacks(cameraCommandLoop);
         if (remoteCameraStreamer != null) {
             if (announce) sendCameraRealtimeSignal("ended", null, null);
             remoteCameraStreamer.stop(); remoteCameraStreamer = null;
