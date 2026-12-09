@@ -148,7 +148,7 @@ public final class WebRtcScreenStreamer {
         if (stopped) return;
         stopped = true;
         pendingRemoteCandidates.clear();
-        try { if (capturer != null) capturer.stopCapture(); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+        if (capturer != null) capturer.stopCapture();
         if (peer != null) { peer.close(); peer = null; }
         if (videoTrack != null) { videoTrack.dispose(); videoTrack = null; }
         if (videoSource != null) { videoSource.dispose(); videoSource = null; }
