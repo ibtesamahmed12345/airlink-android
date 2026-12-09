@@ -30,6 +30,7 @@ public final class WebRtcCameraStreamer {
 
     private final Context context;
     private final Listener listener;
+    private final List<PeerConnection.IceServer> configuredIceServers;
     private EglBase egl;
     private PeerConnectionFactory factory;
     private PeerConnection peer;
@@ -41,9 +42,10 @@ public final class WebRtcCameraStreamer {
     private final List<IceCandidate> pendingRemoteCandidates = new ArrayList<>();
     private boolean stopped = true;
 
-    public WebRtcCameraStreamer(Context context, Listener listener) {
+    public WebRtcCameraStreamer(Context context, Listener listener, List<PeerConnection.IceServer> iceServers) {
         this.context = context.getApplicationContext();
         this.listener = listener;
+        this.configuredIceServers = iceServers == null ? new ArrayList<>() : new ArrayList<>(iceServers);
     }
 
     public void start() {
@@ -81,8 +83,10 @@ public final class WebRtcCameraStreamer {
             videoTrack = factory.createVideoTrack("airlink-camera", videoSource);
             videoTrack.setEnabled(true);
 
-            List<PeerConnection.IceServer> iceServers = new ArrayList<>();
-            iceServers.add(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer());
+            List<PeerConnection.IceServer> iceServers = new ArrayList<>(configuredIceServers);
+            if (iceServers.isEmpty()) {
+                iceServers.add(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer());
+            }
             PeerConnection.RTCConfiguration config = new PeerConnection.RTCConfiguration(iceServers);
             config.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN;
             peer = factory.createPeerConnection(config, new PeerConnection.Observer() {
