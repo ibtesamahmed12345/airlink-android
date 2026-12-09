@@ -22,6 +22,7 @@ public final class WebRtcAudioStreamer {
     }
     private final Context context;
     private final Listener listener;
+    private final List<PeerConnection.IceServer> configuredIceServers;
     private PeerConnectionFactory factory;
     private PeerConnection peer;
     private AudioSource audioSource;
@@ -29,9 +30,10 @@ public final class WebRtcAudioStreamer {
     private final List<IceCandidate> pendingRemoteCandidates = new ArrayList<>();
     private boolean stopped = true;
 
-    public WebRtcAudioStreamer(Context context, Listener listener) {
+    public WebRtcAudioStreamer(Context context, Listener listener, List<PeerConnection.IceServer> iceServers) {
         this.context = context.getApplicationContext();
         this.listener = listener;
+        this.configuredIceServers = iceServers == null ? new ArrayList<>() : new ArrayList<>(iceServers);
     }
 
     public void start() {
@@ -49,8 +51,10 @@ public final class WebRtcAudioStreamer {
             audioTrack = factory.createAudioTrack("airlink-microphone", audioSource);
             audioTrack.setEnabled(true);
 
-            List<PeerConnection.IceServer> servers = new ArrayList<>();
-            servers.add(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer());
+            List<PeerConnection.IceServer> servers = new ArrayList<>(configuredIceServers);
+            if (servers.isEmpty()) {
+                servers.add(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer());
+            }
             PeerConnection.RTCConfiguration config = new PeerConnection.RTCConfiguration(servers);
             config.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN;
             peer = factory.createPeerConnection(config, new PeerConnection.Observer() {
