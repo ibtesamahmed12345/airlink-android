@@ -74,6 +74,10 @@ public class MainActivity extends Activity {
     private boolean cameraRequested=false;
     private WebRtcCameraStreamer remoteCameraStreamer;
     private WebRtcAudioStreamer remoteAudioStreamer;
+    private boolean remoteCameraStarting = false;
+    private boolean remoteAudioStarting = false;
+    private int cameraStartGeneration = 0;
+    private int audioStartGeneration = 0;
     private String ownerUserId="";
     private String pairedDeviceId="";
     private WebView webView;
@@ -272,6 +276,41 @@ public class MainActivity extends Activity {
         }catch(Exception e){android.util.Log.w("AirLink","Audio signaling send failed",e);}});
     }
 
+    private List<org.webrtc.PeerConnection.IceServer> fetchIceServers(String token) throws Exception {
+        JSONObject config = getJson("device/turn-config", token);
+        JSONArray entries = config.optJSONArray("iceServers");
+        List<org.webrtc.PeerConnection.IceServer> servers = new ArrayList<>();
+        if (entries != null) {
+            for (int i = 0; i < entries.length(); i++) {
+                JSONObject entry = entries.optJSONObject(i);
+                if (entry == null) continue;
+                List<String> urls = new ArrayList<>();
+                Object rawUrls = entry.opt("urls");
+                if (rawUrls instanceof String) urls.add((String) rawUrls);
+                else if (rawUrls instanceof JSONArray) {
+                    JSONArray values = (JSONArray) rawUrls;
+                    for (int j = 0; j < values.length(); j++) {
+                        String value = values.optString(j, "");
+                        if (!value.isEmpty()) urls.add(value);
+                    }
+                }
+                String username = entry.optString("username", "");
+                String credential = entry.optString("credential", "");
+                for (String url : urls) {
+                    org.webrtc.PeerConnection.IceServer.Builder builder =
+                        org.webrtc.PeerConnection.IceServer.builder(url);
+                    if (!username.isEmpty()) builder.setUsername(username);
+                    if (!credential.isEmpty()) builder.setPassword(credential);
+                    servers.add(builder.createIceServer());
+                }
+            }
+        }
+        if (servers.isEmpty()) {
+            servers.add(org.webrtc.PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer());
+        }
+        return servers;
+    }
+
     private void startRemoteAudioStream() {
         if(!prefs.getBoolean("allow_remote_audio",false)){if(audioStatus!=null)audioStatus.setText("Microphone consent is OFF. Enable it on this phone first.");return;}
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
@@ -279,18 +318,40 @@ public class MainActivity extends Activity {
             if(audioStatus!=null)audioStatus.setText("Android microphone permission requested. Allow it to start live audio.");return;
         }
         if(ownerUserId.isEmpty()||pairedDeviceId.isEmpty()){if(audioStatus!=null)audioStatus.setText("Secure device session is loading. Try again in a moment.");loadDeviceSession(prefs.getString("device_token",""));return;}
+        if(remoteAudioStarting)return;
         stopRemoteAudioStream(false);
-        remoteAudioStreamer=new WebRtcAudioStreamer(this,new WebRtcAudioStreamer.Listener(){
-            @Override public void onSignal(String type,String sdp,org.webrtc.IceCandidate candidate){sendAudioRealtimeSignal(type,sdp,candidate);}
-            @Override public void onState(String state){runOnUiThread(()->{if(audioStatus!=null)audioStatus.setText("LIVE MICROPHONE • "+state+" • AirLink open; Android mic indicator visible.");});}
-            @Override public void onError(String message){runOnUiThread(()->{if(audioStatus!=null)audioStatus.setText("Audio stream error: "+message);});}
+        remoteAudioStarting=true;
+        final int generation=++audioStartGeneration;
+        final String token=prefs.getString("device_token","");
+        if(audioStatus!=null)audioStatus.setText("Loading secure network relay settings…");
+        network.execute(()->{
+            try{
+                List<org.webrtc.PeerConnection.IceServer> iceServers=fetchIceServers(token);
+                runOnUiThread(()->{
+                    if(generation!=audioStartGeneration||isFinishing())return;
+                    remoteAudioStarting=false;
+                    remoteAudioStreamer=new WebRtcAudioStreamer(this,new WebRtcAudioStreamer.Listener(){
+                        @Override public void onSignal(String type,String sdp,org.webrtc.IceCandidate candidate){sendAudioRealtimeSignal(type,sdp,candidate);}
+                        @Override public void onState(String state){runOnUiThread(()->{if(audioStatus!=null)audioStatus.setText("LIVE MICROPHONE • "+state+" • AirLink open; Android mic indicator visible.");});}
+                        @Override public void onError(String message){runOnUiThread(()->{if(audioStatus!=null)audioStatus.setText("Audio stream error: "+message);});}
+                    },iceServers);
+                    remoteAudioStreamer.start();
+                    handler.removeCallbacks(cameraCommandLoop);handler.postDelayed(cameraCommandLoop,2500);
+                    if(audioStatus!=null)audioStatus.setText("Starting microphone stream. Android microphone privacy indicator will remain visible.");
+                });
+            }catch(Exception e){
+                runOnUiThread(()->{
+                    if(generation!=audioStartGeneration)return;
+                    remoteAudioStarting=false;
+                    if(audioStatus!=null)audioStatus.setText("Could not load network relay settings: "+e.getMessage());
+                });
+            }
         });
-        remoteAudioStreamer.start();
-        handler.removeCallbacks(cameraCommandLoop);handler.postDelayed(cameraCommandLoop,2500);
-        if(audioStatus!=null)audioStatus.setText("Starting microphone stream. Android microphone privacy indicator will remain visible.");
     }
 
     private void stopRemoteAudioStream(boolean announce) {
+        audioStartGeneration++;
+        remoteAudioStarting=false;
         if(remoteAudioStreamer!=null){if(announce)sendAudioRealtimeSignal("ended",null,null);remoteAudioStreamer.stop();remoteAudioStreamer=null;}
         if(remoteCameraStreamer==null)handler.removeCallbacks(cameraCommandLoop);
         if(audioStatus!=null)audioStatus.setText("Microphone stream OFF.");
@@ -314,19 +375,41 @@ public class MainActivity extends Activity {
             cameraStatus.setText("Android camera permission requested. Allow it to start the live stream."); return;
         }
         if (ownerUserId.isEmpty() || pairedDeviceId.isEmpty()) { cameraStatus.setText("Secure device session is loading. Try again in a moment."); loadDeviceSession(prefs.getString("device_token", "")); return; }
+        if (remoteCameraStarting) return;
         stopRemoteCameraStream(false);
-        remoteCameraStreamer = new WebRtcCameraStreamer(this, new WebRtcCameraStreamer.Listener() {
-            @Override public void onSignal(String type, String sdp, org.webrtc.IceCandidate candidate) { sendCameraRealtimeSignal(type, sdp, candidate); }
-            @Override public void onState(String state) { runOnUiThread(() -> { if (cameraStatus != null) cameraStatus.setText("LIVE CAMERA STREAM • " + state + " • AirLink open; Android privacy indicator visible."); }); }
-            @Override public void onError(String message) { runOnUiThread(() -> { if (cameraStatus != null) cameraStatus.setText("Camera stream error: " + message); }); }
+        remoteCameraStarting = true;
+        final int generation = ++cameraStartGeneration;
+        final String token = prefs.getString("device_token", "");
+        cameraStatus.setText("Loading secure network relay settings…");
+        network.execute(() -> {
+            try {
+                List<org.webrtc.PeerConnection.IceServer> iceServers = fetchIceServers(token);
+                runOnUiThread(() -> {
+                    if (generation != cameraStartGeneration || isFinishing()) return;
+                    remoteCameraStarting = false;
+                    remoteCameraStreamer = new WebRtcCameraStreamer(this, new WebRtcCameraStreamer.Listener() {
+                        @Override public void onSignal(String type, String sdp, org.webrtc.IceCandidate candidate) { sendCameraRealtimeSignal(type, sdp, candidate); }
+                        @Override public void onState(String state) { runOnUiThread(() -> { if (cameraStatus != null) cameraStatus.setText("LIVE CAMERA STREAM • " + state + " • AirLink open; Android privacy indicator visible."); }); }
+                        @Override public void onError(String message) { runOnUiThread(() -> { if (cameraStatus != null) cameraStatus.setText("Camera stream error: " + message); }); }
+                    }, iceServers);
+                    remoteCameraStreamer.start();
+                    handler.removeCallbacks(cameraCommandLoop);
+                    handler.postDelayed(cameraCommandLoop, 2500);
+                    cameraStatus.setText("Starting camera stream. Android camera privacy indicator will remain visible.");
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    if (generation != cameraStartGeneration) return;
+                    remoteCameraStarting = false;
+                    cameraStatus.setText("Could not load network relay settings: " + e.getMessage());
+                });
+            }
         });
-        remoteCameraStreamer.start();
-        handler.removeCallbacks(cameraCommandLoop);
-        handler.postDelayed(cameraCommandLoop, 2500);
-        cameraStatus.setText("Starting camera stream. Android camera privacy indicator will remain visible.");
     }
 
     private void stopRemoteCameraStream(boolean announce) {
+        cameraStartGeneration++;
+        remoteCameraStarting = false;
         handler.removeCallbacks(cameraCommandLoop);
         if (remoteCameraStreamer != null) {
             if (announce) sendCameraRealtimeSignal("ended", null, null);
