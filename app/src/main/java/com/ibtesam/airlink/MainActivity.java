@@ -424,7 +424,10 @@ public class MainActivity extends Activity {
                             sendScreenRealtimeSignal(type, sdp, candidate);
                         }
                         @Override public void onState(String state) {
-                            runOnUiThread(() -> { if (screenStatus != null) screenStatus.setText("SCREEN SHARING ACTIVE • " + state + " • Android capture indicator and AirLink notification visible."); });
+                            runOnUiThread(() -> {
+                                if (screenStatus != null) screenStatus.setText("SCREEN SHARING ACTIVE • " + state + " • Android capture indicator and AirLink notification visible.");
+                                if (state != null && state.contains("stopped by the system")) stopRemoteScreenStream(true);
+                            });
                         }
                         @Override public void onError(String message) {
                             runOnUiThread(() -> { if (screenStatus != null) screenStatus.setText("Screen stream error: " + message); stopRemoteScreenStream(true); });
