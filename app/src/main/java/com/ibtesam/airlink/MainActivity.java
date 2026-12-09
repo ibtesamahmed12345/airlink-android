@@ -74,6 +74,9 @@ public class MainActivity extends Activity {
     private boolean cameraRequested=false;
     private WebRtcCameraStreamer remoteCameraStreamer;
     private WebRtcAudioStreamer remoteAudioStreamer;
+    private WebRtcScreenStreamer remoteScreenStreamer;
+    private String pendingScreenCommandId = "";
+    private String pendingScreenCommandToken = "";
     private boolean remoteCameraStarting = false;
     private boolean remoteAudioStarting = false;
     private int cameraStartGeneration = 0;
@@ -87,7 +90,7 @@ public class MainActivity extends Activity {
 
     private final Runnable cameraCommandLoop = new Runnable() {
         @Override public void run() {
-            if ((remoteCameraStreamer == null && remoteAudioStreamer == null) || isFinishing()) return;
+            if ((remoteCameraStreamer == null && remoteAudioStreamer == null && remoteScreenStreamer == null) || isFinishing()) return;
             pollOwnerCommands();
             handler.postDelayed(this, 2500);
         }
@@ -98,7 +101,7 @@ public class MainActivity extends Activity {
             if (shareLocation && hasLocationPermission()) startLocationUpdates();
             sendHeartbeat();
             if (prefs.getBoolean("share_screen_time", false)) syncDailyUsage();
-            if (remoteCameraStreamer == null && remoteAudioStreamer == null) pollOwnerCommands();
+            if (remoteCameraStreamer == null && remoteAudioStreamer == null && remoteScreenStreamer == null) pollOwnerCommands();
             handler.postDelayed(this, 15000);
         }
     };
@@ -276,6 +279,25 @@ public class MainActivity extends Activity {
         }catch(Exception e){android.util.Log.w("AirLink","Audio signaling send failed",e);}});
     }
 
+    private void sendScreenRealtimeSignal(String type, String sdp, org.webrtc.IceCandidate candidate) {
+        final String token = prefs.getString("device_token", "");
+        final String owner = ownerUserId;
+        final String device = pairedDeviceId;
+        if (token.isEmpty() || owner.isEmpty() || device.isEmpty()) return;
+        network.execute(() -> { try {
+            JSONObject data = new JSONObject(); data.put("deviceId", device); data.put("kind", "screen-signal"); data.put("type", type);
+            if (sdp != null) data.put("sdp", sdp);
+            if (candidate != null) {
+                JSONObject ice = new JSONObject(); ice.put("candidate", candidate.sdp);
+                ice.put("sdpMid", candidate.sdpMid); ice.put("sdpMLineIndex", candidate.sdpMLineIndex);
+                data.put("candidate", ice);
+            }
+            JSONObject message = new JSONObject(); message.put("channel", "airlink:" + owner); message.put("data", data);
+            JSONObject envelope = new JSONObject(); envelope.put("json", message);
+            postJson("_realtime/send", envelope, token);
+        } catch (Exception e) { android.util.Log.w("AirLink", "Screen signaling send failed", e); }});
+    }
+
     private List<org.webrtc.PeerConnection.IceServer> fetchIceServers(String token) throws Exception {
         JSONObject config = getJson("device/turn-config", token);
         JSONArray entries = config.optJSONArray("iceServers");
@@ -368,6 +390,90 @@ public class MainActivity extends Activity {
         }catch(Exception e){acknowledgeOwnerCommand(commandId,"rejected","Invalid audio signaling message: "+e.getMessage(),token);}
     }
 
+    private void startRemoteScreenStream(Intent projectionData) {
+        if (projectionData == null) {
+            if (screenStatus != null) screenStatus.setText("Android screen-capture approval data is missing.");
+            return;
+        }
+        if (prefs.getString("device_token", "").isEmpty()) {
+            if (screenStatus != null) screenStatus.setText("Pair this phone before sharing its screen.");
+            return;
+        }
+        if (ownerUserId.isEmpty() || pairedDeviceId.isEmpty()) {
+            if (screenStatus != null) screenStatus.setText("Secure device session is loading. Please retry screen sharing.");
+            loadDeviceSession(prefs.getString("device_token", ""));
+            return;
+        }
+        try {
+            Intent service = new Intent(this, AirLinkScreenCaptureService.class);
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) startForegroundService(service);
+            else startService(service);
+        } catch (Exception e) {
+            if (screenStatus != null) screenStatus.setText("Could not start visible screen-sharing notification: " + e.getMessage());
+            return;
+        }
+        final String token = prefs.getString("device_token", "");
+        if (screenStatus != null) screenStatus.setText("Android approved. Preparing secure screen connection…");
+        network.execute(() -> {
+            try {
+                List<org.webrtc.PeerConnection.IceServer> iceServers = fetchIceServers(token);
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    remoteScreenStreamer = new WebRtcScreenStreamer(this, new WebRtcScreenStreamer.Listener() {
+                        @Override public void onSignal(String type, String sdp, org.webrtc.IceCandidate candidate) {
+                            sendScreenRealtimeSignal(type, sdp, candidate);
+                        }
+                        @Override public void onState(String state) {
+                            runOnUiThread(() -> { if (screenStatus != null) screenStatus.setText("SCREEN SHARING ACTIVE • " + state + " • Android capture indicator and AirLink notification visible."); });
+                        }
+                        @Override public void onError(String message) {
+                            runOnUiThread(() -> { if (screenStatus != null) screenStatus.setText("Screen stream error: " + message); stopRemoteScreenStream(true); });
+                        }
+                    }, iceServers);
+                    remoteScreenStreamer.start(projectionData);
+                    handler.removeCallbacks(cameraCommandLoop);
+                    handler.postDelayed(cameraCommandLoop, 2500);
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    if (screenStatus != null) screenStatus.setText("Could not load screen network settings: " + e.getMessage());
+                    stopRemoteScreenStream(true);
+                });
+            }
+        });
+    }
+
+    private void stopRemoteScreenStream(boolean announce) {
+        if (remoteScreenStreamer != null) {
+            if (announce) sendScreenRealtimeSignal("ended", null, null);
+            remoteScreenStreamer.stop();
+            remoteScreenStreamer = null;
+        }
+        stopService(new Intent(this, AirLinkScreenCaptureService.class));
+        if (remoteCameraStreamer == null && remoteAudioStreamer == null) handler.removeCallbacks(cameraCommandLoop);
+        if (screenStatus != null) screenStatus.setText("Screen sharing OFF. No screen is being captured.");
+    }
+
+    private void handleScreenSignalCommand(String commandId, String command, String token) {
+        try {
+            JSONObject signal = new JSONObject(command.substring("screen_signal:".length()));
+            String type = signal.optString("type");
+            if ("answer".equals(type)) {
+                if (remoteScreenStreamer != null) remoteScreenStreamer.setRemoteAnswer(signal.optString("sdp", ""));
+            } else if ("candidate".equals(type) && signal.has("candidate")) {
+                JSONObject ice = signal.getJSONObject("candidate");
+                if (remoteScreenStreamer != null) remoteScreenStreamer.addRemoteCandidate(
+                    ice.isNull("sdpMid") ? null : ice.optString("sdpMid"),
+                    ice.optInt("sdpMLineIndex", 0), ice.optString("candidate", ""));
+            } else if ("stop".equals(type)) {
+                runOnUiThread(() -> stopRemoteScreenStream(false));
+            }
+            acknowledgeOwnerCommand(commandId, "acknowledged", "Screen signaling message processed: " + type, token);
+        } catch (Exception e) {
+            acknowledgeOwnerCommand(commandId, "rejected", "Invalid screen signaling message: " + e.getMessage(), token);
+        }
+    }
+
     private void startRemoteCameraStream() {
         if (!prefs.getBoolean("allow_remote_camera", false)) { cameraStatus.setText("Camera consent is OFF. Enable it on this phone first."); return; }
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
@@ -445,12 +551,31 @@ public class MainActivity extends Activity {
             for(int i=0;i<commands.length();i++){
                 JSONObject item=commands.getJSONObject(i);
                 String commandId=item.optString("id"), command=item.optString("command");
+                if (command.startsWith("screen_signal:")) {
+                    handleScreenSignalCommand(commandId, command, token);
+                    continue;
+                }
                 if (command.startsWith("audio_signal:")) {
                     handleAudioSignalCommand(commandId, command, token);
                     continue;
                 }
                 if (command.startsWith("camera_signal:")) {
                     handleCameraSignalCommand(commandId, command, token);
+                    continue;
+                }
+                if ("screen_start".equals(command)) {
+                    runOnUiThread(() -> new AlertDialog.Builder(this)
+                        .setTitle("Screen sharing request")
+                        .setMessage("The dashboard is requesting to view this phone's screen. If you accept, Android will show its own screen-capture approval prompt and a persistent AirLink notification. Everything visible on your screen may be shared. You can stop at any time.")
+                        .setPositiveButton("Continue to Android approval", (dialog, which) -> requestScreenShare(commandId, token))
+                        .setNegativeButton("Deny", (dialog, which) -> acknowledgeOwnerCommand(commandId, "rejected", "Phone owner denied screen sharing; nothing was captured.", token))
+                        .setOnCancelListener(dialog -> acknowledgeOwnerCommand(commandId, "rejected", "Screen sharing request dismissed; nothing was captured.", token))
+                        .show());
+                    continue;
+                }
+                if ("screen_stop".equals(command)) {
+                    runOnUiThread(() -> stopRemoteScreenStream(true));
+                    acknowledgeOwnerCommand(commandId, "acknowledged", "Screen sharing stopped by phone command.", token);
                     continue;
                 }
                 if("audio_start".equals(command)) {
@@ -563,6 +688,7 @@ public class MainActivity extends Activity {
         stopLocalCamera();
         stopRemoteCameraStream(true);
         setFlashlight(false);
+        stopRemoteScreenStream(true);
         if (screenStatus != null) screenStatus.setText("Screen sharing OFF. No screen stream is running.");
         if (photoStatus != null) photoStatus.setText("No photo transfer is active. Selected photos remain local.");
         refreshStatus();
@@ -571,7 +697,7 @@ public class MainActivity extends Activity {
 
 
     private void disconnectDevice() {
-        handler.removeCallbacks(heartbeatLoop); stopLocationSharing(); stopLocalCamera(); stopRemoteCameraStream(true); setFlashlight(false);
+        handler.removeCallbacks(heartbeatLoop); stopLocationSharing(); stopLocalCamera(); stopRemoteCameraStream(true); stopRemoteAudioStream(true); stopRemoteScreenStream(true); setFlashlight(false);
         prefs.edit().remove("device_token").apply(); pairStatus.setText("Local token removed. Ask the owner to revoke this device in the dashboard.");
     }
     private void sendHeartbeat() {
@@ -803,8 +929,19 @@ public class MainActivity extends Activity {
         startActivityForResult(i,PHOTO_REQUEST);
     }
     private void requestScreenShare() {
-        MediaProjectionManager m=(MediaProjectionManager)getSystemService(MEDIA_PROJECTION_SERVICE);
-        if(m!=null)startActivityForResult(m.createScreenCaptureIntent(),SCREEN_SHARE_REQUEST);
+        requestScreenShare("", prefs.getString("device_token", ""));
+    }
+    private void requestScreenShare(String commandId, String token) {
+        pendingScreenCommandId = commandId == null ? "" : commandId;
+        pendingScreenCommandToken = token == null ? "" : token;
+        MediaProjectionManager manager = (MediaProjectionManager)getSystemService(MEDIA_PROJECTION_SERVICE);
+        if (manager != null) {
+            if (screenStatus != null) screenStatus.setText("Waiting for Android system screen-capture approval…");
+            startActivityForResult(manager.createScreenCaptureIntent(), SCREEN_SHARE_REQUEST);
+        } else {
+            if (screenStatus != null) screenStatus.setText("Android screen capture is not available on this device.");
+            if (!pendingScreenCommandId.isEmpty()) acknowledgeOwnerCommand(pendingScreenCommandId, "rejected", "MediaProjection is unavailable.", pendingScreenCommandToken);
+        }
     }
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==LOCATION_REQUEST)refreshStatus();
         if(r==CAMERA_REQUEST){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)startRemoteCameraStream();else if(cameraStatus!=null)cameraStatus.setText("Camera permission denied. Live stream remains OFF.");}
@@ -812,10 +949,22 @@ public class MainActivity extends Activity {
     @Override protected void onActivityResult(int r,int result,Intent data) {
         super.onActivityResult(r,result,data);
         if(r==PHOTO_REQUEST&&result==RESULT_OK&&data!=null){Uri u=data.getData();if(u!=null){photoStatus.setText("A photo was selected locally. Upload/transfer is not implemented yet.");}}
-        else if(r==SCREEN_SHARE_REQUEST&&screenStatus!=null)screenStatus.setText(result==RESULT_OK?"Android approved screen capture. Remote live streaming is not implemented yet.":"Screen sharing not approved; sharing remains off.");
+        else if (r == SCREEN_SHARE_REQUEST) {
+            String commandId = pendingScreenCommandId;
+            String commandToken = pendingScreenCommandToken;
+            pendingScreenCommandId = "";
+            pendingScreenCommandToken = "";
+            if (result == RESULT_OK && data != null) {
+                if (!commandId.isEmpty()) acknowledgeOwnerCommand(commandId, "acknowledged", "Phone owner approved Android screen capture; starting visible live stream.", commandToken);
+                startRemoteScreenStream(data);
+            } else {
+                if (screenStatus != null) screenStatus.setText("Screen sharing not approved; nothing was captured.");
+                if (!commandId.isEmpty()) acknowledgeOwnerCommand(commandId, "rejected", "Android screen-capture approval was denied or cancelled.", commandToken);
+            }
+        }
     }
     @Override protected void onResume(){super.onResume();if(webView!=null)webView.onResume();refreshStatus();if(!prefs.getString("device_token","").isEmpty()){sendHeartbeat();if(prefs.getBoolean("share_screen_time",false))syncDailyUsage();handler.removeCallbacks(heartbeatLoop);handler.postDelayed(heartbeatLoop,60000);}}
-    @Override protected void onPause(){stopLocalCamera();stopRemoteCameraStream(true);stopRemoteAudioStream(true);setFlashlight(false);if(webView!=null)webView.onPause();handler.removeCallbacks(heartbeatLoop);if(locationManager!=null)try{locationManager.removeUpdates(locationListener);}catch(SecurityException ignored){}super.onPause();}
+    @Override protected void onPause(){stopLocalCamera();stopRemoteCameraStream(true);stopRemoteAudioStream(true);stopRemoteScreenStream(true);setFlashlight(false);if(webView!=null)webView.onPause();handler.removeCallbacks(heartbeatLoop);if(locationManager!=null)try{locationManager.removeUpdates(locationListener);}catch(SecurityException ignored){}super.onPause();}
     @Override public void onBackPressed(){if(webView!=null&&webView.canGoBack())webView.goBack();else super.onBackPressed();}
-    @Override protected void onDestroy(){handler.removeCallbacks(heartbeatLoop);stopRemoteCameraStream(true);stopRemoteAudioStream(true);if(webView!=null)webView.destroy();network.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){handler.removeCallbacks(heartbeatLoop);stopRemoteCameraStream(true);stopRemoteAudioStream(true);stopRemoteScreenStream(true);if(webView!=null)webView.destroy();network.shutdown();super.onDestroy();}
 }
