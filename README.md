@@ -35,6 +35,8 @@ GitHub Actions uses a hosted build machine, so Android Studio does not need to r
 - Device heartbeat reports basic connection and battery status while AirLink is open.
 - Foreground-only Android WebRTC camera sender is wired to the dashboard's signaling channel. Each camera request still requires an on-phone approval dialog and Android camera permission; the Android camera privacy indicator stays visible. The phone-to-dashboard stream still needs a real-device test.
 - Foreground-only Android WebRTC microphone sender is now wired to the dashboard's audio signaling channel. Each audio request requires an on-phone approval dialog and Android microphone permission; the Android microphone privacy indicator stays visible. The phone-to-dashboard audio still needs a real-device test.
+- Flashlight on/off commands are supported on phones with a rear LED; hardware results are shown in the AirLink phone app.
+- Remote screen lock is implemented using Android's official Device Admin force-lock policy. The phone user must approve each lock request and explicitly enable Device Admin in Android settings; the dashboard cannot silently enroll or lock the phone.
 - Optional location sharing requires Android location permission and an explicit Start action; it stops when the user chooses Stop.
 - Optional daily screen-time/app-usage sync requires the phone user to enable Android Usage Access and then explicitly start sharing.
 - Notification previews are separately opt-in through Android Notification Access.
@@ -42,4 +44,4 @@ GitHub Actions uses a hosted build machine, so Android Studio does not need to r
 
 ## Not implemented yet
 
-Live screen streaming, background monitoring, file transfer, and device administration are not implemented. Camera and microphone streaming are integrated in the Android source but have not yet been verified end-to-end on a physical phone; some networks may also require a TURN relay. Any media capture must use Android's permission/consent screens, visible indicators, and phone-user approval.
+Background monitoring and file transfer are not implemented. Live screen streaming has a dashboard receiver and Android MediaProjection sender path but still requires end-to-end device testing. Remote lock requires explicit Device Admin enrollment on the phone. Camera and microphone streaming are integrated in the Android source but have not yet been verified end-to-end on a physical phone; some networks may also require a TURN relay. Any media capture must use Android's permission/consent screens, visible indicators, and phone-user approval.
