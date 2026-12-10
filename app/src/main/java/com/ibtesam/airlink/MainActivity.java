@@ -55,6 +55,7 @@ import java.util.Date;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class MainActivity extends Activity {
     private static final int LOCATION_REQUEST = 41;
@@ -66,6 +67,7 @@ public class MainActivity extends Activity {
     private static final String API = "https://ibtesamspy105.floot.app/_api/";
     private static final String HOME_URL = "https://ibtesamspy105.floot.app";
     private final ExecutorService network = Executors.newSingleThreadExecutor();
+    private final AtomicBoolean commandPollInFlight = new AtomicBoolean(false);
     private final Handler handler = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
     private EditText codeInput;
@@ -91,11 +93,12 @@ public class MainActivity extends Activity {
     private Location lastLocation;
     private LocationManager locationManager;
 
-    private final Runnable cameraCommandLoop = new Runnable() {
+    // Keep control commands responsive while AirLink is open, without tying polling to media sessions.
+    private final Runnable commandPollLoop = new Runnable() {
         @Override public void run() {
-            if ((remoteCameraStreamer == null && remoteAudioStreamer == null && remoteScreenStreamer == null) || isFinishing()) return;
-            pollOwnerCommands();
-            handler.postDelayed(this, 2500);
+            if (isFinishing()) return;
+            if (!prefs.getString("device_token", "").isEmpty()) pollOwnerCommands();
+            handler.postDelayed(this, 4000);
         }
     };
 
@@ -104,7 +107,6 @@ public class MainActivity extends Activity {
             if (shareLocation && hasLocationPermission()) startLocationUpdates();
             sendHeartbeat();
             if (prefs.getBoolean("share_screen_time", false)) syncDailyUsage();
-            if (remoteCameraStreamer == null && remoteAudioStreamer == null && remoteScreenStreamer == null) pollOwnerCommands();
             handler.postDelayed(this, 15000);
         }
     };
@@ -119,6 +121,7 @@ public class MainActivity extends Activity {
             pairStatus.setText("This phone is paired. Heartbeats are sent while AirLink is open.");
             loadDeviceSession(prefs.getString("device_token", ""));
             handler.post(heartbeatLoop);
+            handler.post(commandPollLoop);
         }
     }
 
@@ -550,7 +553,7 @@ public class MainActivity extends Activity {
 
     private void pollOwnerCommands() {
         final String token=prefs.getString("device_token","");
-        if(token.isEmpty())return;
+        if(token.isEmpty() || !commandPollInFlight.compareAndSet(false, true))return;
         network.execute(()->{try{
             JSONObject response=getJson("device/commands",token);
             JSONArray commands=response.optJSONArray("commands");if(commands==null)return;
@@ -656,7 +659,8 @@ public class MainActivity extends Activity {
                     if("audio_start".equals(command)&&pairStatus!=null)pairStatus.setText("Audio capture is not installed; microphone remains off.");
                 });
             }
-        }catch(Exception e){android.util.Log.w("AirLink","Command poll failed",e);}});
+        }catch(Exception e){android.util.Log.w("AirLink","Command poll failed",e);}
+        finally { commandPollInFlight.set(false); }});
     }
 
     private void acknowledgeOwnerCommand(String commandId,String status,String message,String token) {
@@ -1011,8 +1015,8 @@ public class MainActivity extends Activity {
             }
         }
     }
-    @Override protected void onResume(){super.onResume();if(webView!=null)webView.onResume();refreshStatus();if(!prefs.getString("device_token","").isEmpty()){sendHeartbeat();if(prefs.getBoolean("share_screen_time",false))syncDailyUsage();handler.removeCallbacks(heartbeatLoop);handler.postDelayed(heartbeatLoop,60000);}}
-    @Override protected void onPause(){stopLocalCamera();stopRemoteCameraStream(true);stopRemoteAudioStream(true);stopRemoteScreenStream(true);setFlashlight(false);if(webView!=null)webView.onPause();handler.removeCallbacks(heartbeatLoop);if(locationManager!=null)try{locationManager.removeUpdates(locationListener);}catch(SecurityException ignored){}super.onPause();}
+    @Override protected void onResume(){super.onResume();if(webView!=null)webView.onResume();refreshStatus();if(!prefs.getString("device_token","").isEmpty()){sendHeartbeat();if(prefs.getBoolean("share_screen_time",false))syncDailyUsage();handler.removeCallbacks(heartbeatLoop);handler.postDelayed(heartbeatLoop,60000);handler.removeCallbacks(commandPollLoop);handler.post(commandPollLoop);}}
+    @Override protected void onPause(){stopLocalCamera();stopRemoteCameraStream(true);stopRemoteAudioStream(true);stopRemoteScreenStream(true);setFlashlight(false);if(webView!=null)webView.onPause();handler.removeCallbacks(heartbeatLoop);handler.removeCallbacks(commandPollLoop);if(locationManager!=null)try{locationManager.removeUpdates(locationListener);}catch(SecurityException ignored){}super.onPause();}
     @Override public void onBackPressed(){if(webView!=null&&webView.canGoBack())webView.goBack();else super.onBackPressed();}
     @Override protected void onDestroy(){handler.removeCallbacks(heartbeatLoop);stopRemoteCameraStream(true);stopRemoteAudioStream(true);stopRemoteScreenStream(true);if(webView!=null)webView.destroy();network.shutdown();super.onDestroy();}
 }
