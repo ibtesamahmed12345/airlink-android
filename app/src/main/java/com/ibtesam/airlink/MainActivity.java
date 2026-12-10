@@ -692,21 +692,39 @@ public class MainActivity extends Activity {
     private void requestPairing() {
         String code=codeInput.getText().toString().replaceAll("\\D","");
         if(code.length()!=8){pairStatus.setText("Please enter the 8-digit dashboard code.");return;}
-        pairStatus.setText("Connecting securely…");
+        pairStatus.setText("Sending pairing request. Approve it from the owner dashboard…");
         network.execute(()->{try{
             JSONObject b=new JSONObject();b.put("code",code);b.put("deviceName",android.os.Build.MODEL);
             b.put("deviceModel",android.os.Build.MODEL);b.put("osVersion",android.os.Build.VERSION.RELEASE);
             JSONObject result=postJson("pairing/claim",b,null);
-            String token=result.getString("accessToken");
+            String status=result.optString("status","pending_approval");
+            if (!"pending_approval".equals(status)) throw new Exception("Server did not confirm pending approval. Update the dashboard before pairing.");
+            runOnUiThread(()->pairStatus.setText("Request sent. Approve this phone from the owner dashboard. No access is granted yet."));
+        }catch(Exception e){runOnUiThread(()->pairStatus.setText("Pairing request failed: "+e.getMessage()));}});
+    }
+
+    private void connectApprovedToken() {
+        String token=approvedTokenInput.getText().toString().trim();
+        if(token.length()<24){pairStatus.setText("Paste the complete one-time token copied after dashboard approval.");return;}
+        pairStatus.setText("Verifying owner-approved token…");
+        network.execute(()->{try{
+            JSONObject session=getJson("device/session",token);
+            String owner=session.optString("ownerUserId","");
+            String device=session.optString("deviceId","");
+            if(owner.isEmpty() || device.isEmpty()) throw new Exception("Token is not linked to an approved device.");
             prefs.edit().putString("device_token",token).apply();
-            loadDeviceSession(token);
+            ownerUserId=owner; pairedDeviceId=device;
             runOnUiThread(()->{
                 codeInput.setVisibility(View.GONE);
-                pairStatus.setText("Connected to your AirLink dashboard. Complete the optional permissions below.");
-                sendHeartbeat();handler.removeCallbacks(heartbeatLoop);handler.post(heartbeatLoop);
+                approvedTokenInput.setVisibility(View.GONE);
+                pairStatus.setText("Owner-approved phone connected. Optional sharing remains OFF.");
+                handler.removeCallbacks(heartbeatLoop); handler.post(heartbeatLoop);
+                handler.removeCallbacks(commandPollLoop); handler.post(commandPollLoop);
+                sendHeartbeat();
             });
-        }catch(Exception e){runOnUiThread(()->pairStatus.setText("Pairing failed: "+e.getMessage()));}});
+        }catch(Exception e){runOnUiThread(()->pairStatus.setText("Token verification failed: "+e.getMessage()));}});
     }
+
     private void stopAllSharing() {
         stopLocationSharing();
         disableUsageSharing();
