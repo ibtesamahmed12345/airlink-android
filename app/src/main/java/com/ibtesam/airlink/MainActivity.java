@@ -70,7 +70,7 @@ public class MainActivity extends Activity {
     private final AtomicBoolean commandPollInFlight = new AtomicBoolean(false);
     private final Handler handler = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
-    private EditText codeInput;
+    private EditText codeInput, approvedTokenInput;
     private TextView pairStatus, locationStatus, usageStatus, photoStatus, screenStatus, notificationStatus, cameraStatus, audioStatus;
     private SurfaceView cameraPreview;
     private Camera previewCamera;
@@ -165,8 +165,14 @@ public class MainActivity extends Activity {
         codeInput=edit("Enter 8-digit dashboard code",8);
         codeInput.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         pairStatus=label("Step 1: Create a code in the owner dashboard, then enter it here.",13,false);
-        addCard(page,"1. Enter the dashboard code",codeInput,
-            action("Connect AirLink",v->requestPairing()),pairStatus,
+        approvedTokenInput=edit("Paste the token after dashboard approval",2048);
+        approvedTokenInput.setSingleLine(false);
+        approvedTokenInput.setMinLines(2);
+        addCard(page,"1. Request owner-approved pairing",codeInput,
+            action("Request secure pairing",v->requestPairing()),pairStatus,
+            label("After the owner approves this phone in the dashboard, paste the one-time access token here.",12,false),
+            approvedTokenInput,
+            action("Finish approved connection",v->connectApprovedToken()),
             action("Disconnect this phone",v->disconnectDevice()));
 
         locationStatus=label("",13,false);
