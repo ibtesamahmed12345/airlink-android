@@ -2,6 +2,8 @@ package com.ibtesam.airlink;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.admin.DevicePolicyManager;
+import android.content.ComponentName;
 import android.app.AlertDialog;
 import android.app.AppOpsManager;
 import android.app.usage.UsageStatsManager;
@@ -60,6 +62,7 @@ public class MainActivity extends Activity {
     private static final int SCREEN_SHARE_REQUEST = 43;
     private static final int CAMERA_REQUEST = 44;
     private static final int AUDIO_REQUEST = 45;
+    private static final int DEVICE_ADMIN_REQUEST = 46;
     private static final String API = "https://ibtesamspy105.floot.app/_api/";
     private static final String HOME_URL = "https://ibtesamspy105.floot.app";
     private final ExecutorService network = Executors.newSingleThreadExecutor();
@@ -616,6 +619,16 @@ public class MainActivity extends Activity {
                         .show());
                     continue;
                 }
+                if("device_lock".equals(command)) {
+                    runOnUiThread(()->new AlertDialog.Builder(this)
+                        .setTitle("Remote screen lock request")
+                        .setMessage("Your AirLink dashboard is asking to lock this phone now. Continue only if you recognize and approve this request. Android may ask you to enable its official Device Admin permission first.")
+                        .setPositiveButton("Approve & continue",(dialog,which)->lockPhoneScreenAfterConfirmation(commandId,token))
+                        .setNegativeButton("Cancel",(dialog,which)->acknowledgeOwnerCommand(commandId,"rejected","Phone owner cancelled the screen-lock request.",token))
+                        .setOnCancelListener(dialog->acknowledgeOwnerCommand(commandId,"rejected","Screen-lock request dismissed by phone owner.",token))
+                        .show());
+                    continue;
+                }
                 if("flash_on".equals(command)) {
                     runOnUiThread(()->setFlashlight(true));
                     acknowledgeOwnerCommand(commandId,"acknowledged","Flashlight ON command received; phone hardware result is shown in AirLink.",token);
@@ -770,6 +783,38 @@ public class MainActivity extends Activity {
         if(cameraPreview!=null)cameraPreview.setVisibility(View.GONE);
         if(cameraStatus!=null)cameraStatus.setText("Camera OFF. Koi preview nahi chal raha.");
     }
+    private boolean isAirLinkDeviceAdminActive() {
+        DevicePolicyManager manager=(DevicePolicyManager)getSystemService(DEVICE_POLICY_SERVICE);
+        ComponentName admin=new ComponentName(this,AirLinkAdminReceiver.class);
+        return manager!=null && manager.isAdminActive(admin);
+    }
+
+    private void requestDeviceAdminForLock() {
+        if(isAirLinkDeviceAdminActive()) return;
+        ComponentName admin=new ComponentName(this,AirLinkAdminReceiver.class);
+        Intent intent=new Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN);
+        intent.putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN,admin);
+        intent.putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+            "AirLink uses Android's official Device Admin permission only to lock this phone's screen after you approve a lock request. You can remove this access in Android settings.");
+        startActivityForResult(intent,DEVICE_ADMIN_REQUEST);
+    }
+
+    private void lockPhoneScreenAfterConfirmation(String commandId,String token) {
+        if(!isAirLinkDeviceAdminActive()) {
+            requestDeviceAdminForLock();
+            acknowledgeOwnerCommand(commandId,"rejected",
+                "Android Device Admin is not enabled. The phone owner was shown Android's activation screen; enable it and send the lock request again.",token);
+            return;
+        }
+        try {
+            DevicePolicyManager manager=(DevicePolicyManager)getSystemService(DEVICE_POLICY_SERVICE);
+            manager.lockNow();
+            acknowledgeOwnerCommand(commandId,"acknowledged","Phone owner confirmed the request and Android locked the screen.",token);
+        } catch(Exception e) {
+            acknowledgeOwnerCommand(commandId,"rejected","Android could not lock the screen: "+e.getMessage(),token);
+        }
+    }
+
     private void setFlashlight(boolean enabled) {
         try {
             if(cameraManager==null)cameraManager=(CameraManager)getSystemService(CAMERA_SERVICE);
