@@ -370,7 +370,7 @@ public class MainActivity extends Activity {
                         @Override public void onError(String message){runOnUiThread(()->{if(audioStatus!=null)audioStatus.setText("Audio stream error: "+message);});}
                     },iceServers);
                     remoteAudioStreamer.start();
-                    handler.removeCallbacks(cameraCommandLoop);handler.postDelayed(cameraCommandLoop,2500);
+
                     if(audioStatus!=null)audioStatus.setText("Starting microphone stream. Android microphone privacy indicator will remain visible.");
                 });
             }catch(Exception e){
@@ -387,7 +387,7 @@ public class MainActivity extends Activity {
         audioStartGeneration++;
         remoteAudioStarting=false;
         if(remoteAudioStreamer!=null){if(announce)sendAudioRealtimeSignal("ended",null,null);remoteAudioStreamer.stop();remoteAudioStreamer=null;}
-        if(remoteCameraStreamer==null)handler.removeCallbacks(cameraCommandLoop);
+
         if(audioStatus!=null)audioStatus.setText("Microphone stream OFF.");
     }
 
@@ -446,8 +446,7 @@ public class MainActivity extends Activity {
                         }
                     }, iceServers);
                     remoteScreenStreamer.start(projectionData);
-                    handler.removeCallbacks(cameraCommandLoop);
-                    handler.postDelayed(cameraCommandLoop, 2500);
+
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
@@ -465,7 +464,7 @@ public class MainActivity extends Activity {
             remoteScreenStreamer = null;
         }
         stopService(new Intent(this, AirLinkScreenCaptureService.class));
-        if (remoteCameraStreamer == null && remoteAudioStreamer == null) handler.removeCallbacks(cameraCommandLoop);
+
         if (screenStatus != null) screenStatus.setText("Screen sharing OFF. No screen is being captured.");
     }
 
@@ -514,8 +513,7 @@ public class MainActivity extends Activity {
                         @Override public void onError(String message) { runOnUiThread(() -> { if (cameraStatus != null) cameraStatus.setText("Camera stream error: " + message); }); }
                     }, iceServers);
                     remoteCameraStreamer.start();
-                    handler.removeCallbacks(cameraCommandLoop);
-                    handler.postDelayed(cameraCommandLoop, 2500);
+
                     cameraStatus.setText("Starting camera stream. Android camera privacy indicator will remain visible.");
                 });
             } catch (Exception e) {
@@ -531,7 +529,7 @@ public class MainActivity extends Activity {
     private void stopRemoteCameraStream(boolean announce) {
         cameraStartGeneration++;
         remoteCameraStarting = false;
-        handler.removeCallbacks(cameraCommandLoop);
+
         if (remoteCameraStreamer != null) {
             if (announce) sendCameraRealtimeSignal("ended", null, null);
             remoteCameraStreamer.stop(); remoteCameraStreamer = null;
