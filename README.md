@@ -31,7 +31,7 @@ GitHub Actions uses a hosted build machine, so Android Studio does not need to r
 
 ## Current features and privacy
 
-- Pairing uses a one-time 8-digit code created on the owner dashboard.
+- Pairing uses a stable account-specific code shown in the owner's dashboard; every new phone still requires owner approval and receives its own revocable device token.
 - Device heartbeat reports basic connection and battery status while AirLink is open.
 - Foreground-only Android WebRTC camera sender is wired to the dashboard's signaling channel. Each camera request still requires an on-phone approval dialog and Android camera permission; the Android camera privacy indicator stays visible. The phone-to-dashboard stream still needs a real-device test.
 - Foreground-only Android WebRTC microphone sender is now wired to the dashboard's audio signaling channel. Each audio request requires an on-phone approval dialog and Android microphone permission; the Android microphone privacy indicator stays visible. The phone-to-dashboard audio still needs a real-device test.
