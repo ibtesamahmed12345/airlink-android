@@ -152,7 +152,7 @@ public class MainActivity extends Activity {
         page.setPadding(dp(16),dp(14),dp(16),dp(18)); scroll.addView(page);
         page.addView(label("AirLink",26,true));
         page.addView(label("Permission-based Android companion",14,false));
-        page.addView(label("Enter the one-time code shown under the QR code on your owner dashboard. Camera access is disclosed here; the Android privacy indicator remains visible and the phone user can stop sharing at any time.",14,false));
+        page.addView(label("Enter the permanent account pairing code shown on your AirLink dashboard. Every phone still needs owner approval and its own revocable device token. Camera access is disclosed here; the Android privacy indicator remains visible.",14,false));
         
         TextView privacyStatus=label("Privacy status: all optional sharing starts OFF. Each feature needs its own permission and Start action.",13,true);
         addCard(page,"Privacy center",privacyStatus,
@@ -163,15 +163,15 @@ public class MainActivity extends Activity {
             action("Open Android battery optimization option",v->requestBatteryExemption()),
             action("Refresh battery status",v->refreshBatteryStatus()));
 
-        codeInput=edit("Enter 8-digit dashboard code",8);
-        codeInput.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        pairStatus=label("Step 1: Create a code in the owner dashboard, then enter it here.",13,false);
+        codeInput=edit("Enter permanent account pairing code",64);
+        codeInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        pairStatus=label("Step 1: Enter the permanent account pairing code from the owner dashboard.",13,false);
         approvedTokenInput=edit("Paste the token after dashboard approval",2048);
         approvedTokenInput.setSingleLine(false);
         approvedTokenInput.setMinLines(2);
         addCard(page,"1. Request owner-approved pairing",codeInput,
             action("Request secure pairing",v->requestPairing()),pairStatus,
-            label("After the owner approves this phone in the dashboard, paste the one-time access token here.",12,false),
+            label("After the owner approves this phone in the dashboard, paste its one-time device token here.",12,false),
             approvedTokenInput,
             action("Finish approved connection",v->connectApprovedToken()),
             action("Disconnect this phone",v->disconnectDevice()));
@@ -689,8 +689,8 @@ public class MainActivity extends Activity {
         return result;
     }
     private void requestPairing() {
-        String code=codeInput.getText().toString().replaceAll("\\D","");
-        if(code.length()!=8){pairStatus.setText("Please enter the 8-digit dashboard code.");return;}
+        String code=codeInput.getText().toString().trim().toUpperCase(Locale.US);
+        if(!code.matches("AL1\\.[0-9]{1,18}\\.[a-f0-9]{24}")){pairStatus.setText("Please enter the permanent account code shown in the dashboard.");return;}
         pairStatus.setText("Sending pairing request. Approve it from the owner dashboard…");
         network.execute(()->{try{
             JSONObject b=new JSONObject();b.put("code",code);b.put("deviceName",android.os.Build.MODEL);
