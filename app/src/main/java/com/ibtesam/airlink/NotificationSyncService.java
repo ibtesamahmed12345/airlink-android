@@ -51,6 +51,16 @@ public class NotificationSyncService extends NotificationListenerService {
     }
 
     private void send(String token, String pkg, String app, String title, String body, long postedAt) {
+        // Re-check consent at send time: queued work must not upload after the
+        // owner turns sharing off or disconnects the device.
+        android.content.SharedPreferences prefs = getSharedPreferences("airlink_secure", MODE_PRIVATE);
+        if (!token.equals(prefs.getString("device_token", "")) ||
+            !prefs.getBoolean("share_notifications", false)) return;
+        if (!prefs.getBoolean("share_notification_content", false)) {
+            title = "";
+            body = "";
+        }
+
         HttpURLConnection c = null;
         try {
             JSONObject json = new JSONObject();
