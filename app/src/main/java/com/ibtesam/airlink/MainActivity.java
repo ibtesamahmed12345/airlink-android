@@ -77,6 +77,7 @@ public class MainActivity extends Activity {
     private CameraManager cameraManager;
     private String torchCameraId;
     private boolean cameraRequested=false;
+    private boolean localCameraPermissionPending=false;
     private WebRtcCameraStreamer remoteCameraStreamer;
     private WebRtcAudioStreamer remoteAudioStreamer;
     private WebRtcScreenStreamer remoteScreenStreamer;
@@ -788,12 +789,13 @@ public class MainActivity extends Activity {
     }
 
     private void startLocalCamera() {
-        cameraRequested = true;
         if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED) {
+            localCameraPermissionPending = true;
             requestPermissions(new String[]{Manifest.permission.CAMERA},CAMERA_REQUEST);
             cameraStatus.setText("Camera permission maangi gayi hai. Allow karne ke baad local preview shuru hoga.");
             return;
         }
+        cameraRequested = true;
         cameraPreview.setVisibility(View.VISIBLE);
         if(cameraPreview.getHolder().getSurface().isValid()) openLocalCamera();
     }
@@ -1035,9 +1037,17 @@ public class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==LOCATION_REQUEST)refreshStatus();
         if(r==CAMERA_REQUEST){
             if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED){
-                if(cameraRequested){cameraPreview.setVisibility(View.VISIBLE);if(cameraPreview.getHolder().getSurface().isValid())openLocalCamera();}
-                else startRemoteCameraStream();
-            }else {cameraRequested=false;if(cameraStatus!=null)cameraStatus.setText("Camera permission denied. Camera remains OFF.");}
+                if(localCameraPermissionPending){
+                    localCameraPermissionPending = false;
+                    cameraRequested = true;
+                    cameraPreview.setVisibility(View.VISIBLE);
+                    if(cameraPreview.getHolder().getSurface().isValid())openLocalCamera();
+                }else startRemoteCameraStream();
+            }else {
+                localCameraPermissionPending = false;
+                cameraRequested=false;
+                if(cameraStatus!=null)cameraStatus.setText("Camera permission denied. Camera remains OFF.");
+            }
         }
         if(r==AUDIO_REQUEST){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)startRemoteAudioStream();else if(audioStatus!=null)audioStatus.setText("Microphone permission denied. Live audio remains OFF.");}}
     @Override protected void onActivityResult(int r,int result,Intent data) {
