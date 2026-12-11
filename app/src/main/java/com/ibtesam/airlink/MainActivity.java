@@ -729,6 +729,7 @@ public class MainActivity extends Activity {
         disableNotificationSharing();
         stopLocalCamera();
         stopRemoteCameraStream(true);
+        stopRemoteAudioStream(true);
         setFlashlight(false);
         stopRemoteScreenStream(true);
         if (screenStatus != null) screenStatus.setText("Screen sharing OFF. No screen stream is running.");
@@ -739,8 +740,22 @@ public class MainActivity extends Activity {
 
 
     private void disconnectDevice() {
-        handler.removeCallbacks(heartbeatLoop); stopLocationSharing(); stopLocalCamera(); stopRemoteCameraStream(true); stopRemoteAudioStream(true); stopRemoteScreenStream(true); setFlashlight(false);
-        prefs.edit().remove("device_token").apply(); pairStatus.setText("Local token removed. Ask the owner to revoke this device in the dashboard.");
+        stopAllSharing();
+        handler.removeCallbacks(heartbeatLoop);
+        handler.removeCallbacks(commandPollLoop);
+        prefs.edit()
+            .remove("device_token")
+            .putBoolean("allow_remote_camera", false)
+            .putBoolean("allow_remote_audio", false)
+            .apply();
+        ownerUserId = "";
+        pairedDeviceId = "";
+        if (codeInput != null) codeInput.setVisibility(View.VISIBLE);
+        if (approvedTokenInput != null) {
+            approvedTokenInput.setVisibility(View.VISIBLE);
+            approvedTokenInput.setText("");
+        }
+        if (pairStatus != null) pairStatus.setText("Disconnected on this phone. Ask the dashboard owner to revoke this device too.");
     }
     private void sendHeartbeat() {
         String token=prefs.getString("device_token","");
@@ -1018,7 +1033,12 @@ public class MainActivity extends Activity {
         }
     }
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==LOCATION_REQUEST)refreshStatus();
-        if(r==CAMERA_REQUEST){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)startRemoteCameraStream();else if(cameraStatus!=null)cameraStatus.setText("Camera permission denied. Live stream remains OFF.");}
+        if(r==CAMERA_REQUEST){
+            if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED){
+                if(cameraRequested){cameraPreview.setVisibility(View.VISIBLE);if(cameraPreview.getHolder().getSurface().isValid())openLocalCamera();}
+                else startRemoteCameraStream();
+            }else if(cameraStatus!=null)cameraStatus.setText("Camera permission denied. Camera remains OFF.");
+        }
         if(r==AUDIO_REQUEST){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)startRemoteAudioStream();else if(audioStatus!=null)audioStatus.setText("Microphone permission denied. Live audio remains OFF.");}}
     @Override protected void onActivityResult(int r,int result,Intent data) {
         super.onActivityResult(r,result,data);
