@@ -153,7 +153,7 @@ public class MainActivity extends Activity {
         page.setPadding(dp(16),dp(14),dp(16),dp(18)); scroll.addView(page);
         page.addView(label("AirLink",26,true));
         page.addView(label("Permission-based Android companion",14,false));
-        page.addView(label("Enter the permanent account pairing code shown on your AirLink dashboard. Every phone still needs owner approval and its own revocable device token. Camera access is disclosed here; the Android privacy indicator remains visible.",14,false));
+        page.addView(label("Enter the permanent 8-digit code from your AirLink dashboard. This phone connects automatically and receives its own revocable device token. Camera access is disclosed here; Android privacy indicators remain visible.",14,false));
         
         TextView privacyStatus=label("Privacy status: all optional sharing starts OFF. Each feature needs its own permission and Start action.",13,true);
         addCard(page,"Privacy center",privacyStatus,
@@ -174,17 +174,13 @@ public class MainActivity extends Activity {
             action("Open Android battery optimization option",v->requestBatteryExemption()),
             action("Refresh battery status",v->refreshBatteryStatus()));
 
-        codeInput=edit("Enter permanent account pairing code",64);
-        codeInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        pairStatus=label("Step 1: Enter the permanent account pairing code from the owner dashboard.",13,false);
-        approvedTokenInput=edit("Paste the token after dashboard approval",2048);
-        approvedTokenInput.setSingleLine(false);
-        approvedTokenInput.setMinLines(2);
-        addCard(page,"1. Request owner-approved pairing",codeInput,
-            action("Request secure pairing",v->requestPairing()),pairStatus,
-            label("After the owner approves this phone in the dashboard, paste its one-time device token here.",12,false),
-            approvedTokenInput,
-            action("Finish approved connection",v->connectApprovedToken()),
+        codeInput=edit("Enter 8-digit AirLink code",8);
+        codeInput.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        codeInput.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(8)});
+        pairStatus=label("Enter the permanent 8-digit code. This phone will connect automatically; no dashboard approval is required.",13,false);
+        approvedTokenInput=edit("Device token (managed automatically)",2048);
+        addCard(page,"1. Automatic secure pairing",codeInput,
+            action("Connect AirLink account",v->requestPairing()),pairStatus,
             action("Disconnect this phone",v->disconnectDevice()));
 
         locationStatus=label("",13,false);
@@ -700,17 +696,29 @@ public class MainActivity extends Activity {
         return result;
     }
     private void requestPairing() {
-        String code=codeInput.getText().toString().trim().toUpperCase(Locale.US);
-        if(!code.matches("AL1\\.[0-9]{1,18}\\.[a-f0-9]{24}")){pairStatus.setText("Please enter the permanent account code shown in the dashboard.");return;}
-        pairStatus.setText("Sending pairing request. Approve it from the owner dashboard…");
+        String code=codeInput.getText().toString().trim();
+        if(!code.matches("[0-9]{8}")){pairStatus.setText("Enter the 8-digit code shown on your AirLink dashboard.");return;}
+        pairStatus.setText("Connecting securely…");
         network.execute(()->{try{
             JSONObject b=new JSONObject();b.put("code",code);b.put("deviceName",android.os.Build.MODEL);
             b.put("deviceModel",android.os.Build.MODEL);b.put("osVersion",android.os.Build.VERSION.RELEASE);
             JSONObject result=postJson("pairing/claim",b,null);
-            String status=result.optString("status","pending_approval");
-            if (!"pending_approval".equals(status)) throw new Exception("Server did not confirm pending approval. Update the dashboard before pairing.");
-            runOnUiThread(()->pairStatus.setText("Request sent. Approve this phone from the owner dashboard. No access is granted yet."));
-        }catch(Exception e){runOnUiThread(()->pairStatus.setText("Pairing request failed: "+e.getMessage()));}});
+            String token=result.optString("accessToken","");
+            if(token.length()<32)throw new Exception("Server did not return a secure device token.");
+            JSONObject session=getJson("device/session",token);
+            String owner=session.optString("ownerUserId","");
+            String device=session.optString("deviceId","");
+            if(owner.isEmpty()||device.isEmpty())throw new Exception("Could not verify the new device session.");
+            prefs.edit().putString("device_token",token).apply();
+            ownerUserId=owner;pairedDeviceId=device;
+            runOnUiThread(()->{
+                codeInput.setVisibility(View.GONE);
+                pairStatus.setText("Connected automatically • "+android.os.Build.MODEL+". Optional sharing remains OFF until you enable it.");
+                handler.removeCallbacks(heartbeatLoop);handler.post(heartbeatLoop);
+                handler.removeCallbacks(commandPollLoop);handler.post(commandPollLoop);
+                sendHeartbeat();
+            });
+        }catch(Exception e){runOnUiThread(()->pairStatus.setText("Pairing failed: "+e.getMessage()));}});
     }
 
     private void connectApprovedToken() {
