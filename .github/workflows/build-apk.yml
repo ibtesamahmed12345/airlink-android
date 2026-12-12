@@ -1,5 +1,4 @@
 name: Build AirLink APK
-# Rebuild after explicit notification-consent controls update
 
 on:
   workflow_dispatch:
@@ -12,6 +11,11 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      AIRLINK_KEYSTORE_BASE64: ${{ secrets.AIRLINK_KEYSTORE_BASE64 }}
+      AIRLINK_KEYSTORE_PASSWORD: ${{ secrets.AIRLINK_KEYSTORE_PASSWORD }}
+      AIRLINK_KEY_ALIAS: ${{ secrets.AIRLINK_KEY_ALIAS }}
+      AIRLINK_KEY_PASSWORD: ${{ secrets.AIRLINK_KEY_PASSWORD }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -37,13 +41,50 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Build debug APK
+      - name: Build installable debug APK (fallback)
         run: gradle assembleDebug
 
-      - name: Upload APK
+      - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
           name: AirLink-debug-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Check release signing secrets
+        id: signing
+        shell: bash
+        run: |
+          if [[ -n "$AIRLINK_KEYSTORE_BASE64" && -n "$AIRLINK_KEYSTORE_PASSWORD" && -n "$AIRLINK_KEY_ALIAS" && -n "$AIRLINK_KEY_PASSWORD" ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Release APK skipped. Add the four AIRLINK signing secrets to enable stable release signing."
+          fi
+
+      - name: Restore private release keystore
+        if: steps.signing.outputs.ready == 'true'
+        shell: bash
+        run: |
+          echo "$AIRLINK_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/airlink-release.jks"
+          test -s "$RUNNER_TEMP/airlink-release.jks"
+          echo "AIRLINK_KEYSTORE_PATH=$RUNNER_TEMP/airlink-release.jks" >> "$GITHUB_ENV"
+
+      - name: Build signed release APK
+        if: steps.signing.outputs.ready == 'true'
+        run: gradle assembleRelease
+
+      - name: Verify release APK signature
+        if: steps.signing.outputs.ready == 'true'
+        run: |
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose app/build/outputs/apk/release/app-release.apk
+
+      - name: Upload signed release APK
+        if: steps.signing.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: AirLink-signed-release-APK
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 90
