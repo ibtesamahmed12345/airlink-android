@@ -138,6 +138,14 @@ public class AirLinkHeartbeatService extends Service {
         }
     }
 
+    @Override public void onTimeout(int startId, int foregroundServiceType) {
+        // Android 15 limits dataSync foreground services to six hours per 24-hour
+        // background period. Stop cleanly when the OS notifies us of that limit.
+        handler.removeCallbacks(heartbeat);
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        stopSelf(startId);
+    }
+
     @Override public void onTaskRemoved(Intent rootIntent) {
         // The ongoing foreground service intentionally remains active if the app task is swiped away.
         super.onTaskRemoved(rootIntent);
