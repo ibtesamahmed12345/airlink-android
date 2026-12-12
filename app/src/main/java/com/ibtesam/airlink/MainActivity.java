@@ -71,7 +71,7 @@ public class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
     private EditText codeInput, approvedTokenInput;
-    private TextView pairStatus, locationStatus, usageStatus, photoStatus, screenStatus, notificationStatus, cameraStatus, audioStatus;
+    private TextView pairStatus, locationStatus, usageStatus, photoStatus, screenStatus, notificationStatus, cameraStatus, audioStatus, permissionGuideStatus;
     private SurfaceView cameraPreview;
     private Camera previewCamera;
     private CameraManager cameraManager;
@@ -157,6 +157,16 @@ public class MainActivity extends Activity {
         TextView privacyStatus=label("Privacy status: all optional sharing starts OFF. Each feature needs its own permission and Start action.",13,true);
         addCard(page,"Privacy center",privacyStatus,
             action("Stop ALL sharing now",v->stopAllSharing()));
+
+        permissionGuideStatus=label("",13,false);
+        addCard(page,"Guided Android permission setup",permissionGuideStatus,
+            action("1. Camera permission",v->requestCameraPermissionForGuide()),
+            action("2. Location permission",v->requestLocation()),
+            action("3. Microphone permission (only when audio is used)",v->confirmMicrophonePermission()),
+            action("4. Notification Access settings",v->openNotificationAccessSettings()),
+            action("5. Screen sharing — Android confirmation",v->requestScreenShare()),
+            action("6. Device Admin — approve on this phone",v->confirmDeviceAdminSetup()),
+            action("Refresh permission status",v->refreshPermissionGuide()));
 
         batteryStatus=label("",13,false);
         addCard(page,"Background reliability (optional)",batteryStatus,
@@ -833,13 +843,67 @@ public class MainActivity extends Activity {
     }
 
     private void requestDeviceAdminForLock() {
-        if(isAirLinkDeviceAdminActive()) return;
+        if(isAirLinkDeviceAdminActive()) { refreshPermissionGuide(); return; }
         ComponentName admin=new ComponentName(this,AirLinkAdminReceiver.class);
         Intent intent=new Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN);
         intent.putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN,admin);
         intent.putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION,
             "AirLink uses Android's official Device Admin permission only to lock this phone's screen after you approve a lock request. You can remove this access in Android settings.");
         startActivityForResult(intent,DEVICE_ADMIN_REQUEST);
+    }
+
+    private void confirmDeviceAdminSetup() {
+        if (isAirLinkDeviceAdminActive()) { refreshPermissionGuide(); return; }
+        new AlertDialog.Builder(this)
+            .setTitle("Enable AirLink Device Admin?")
+            .setMessage("This Android system permission lets AirLink lock this phone only after you approve a lock request. It does not give AirLink access to your screen contents, messages or files. You can deactivate it in Android settings.")
+            .setPositiveButton("Continue to Android", (dialog, which) -> requestDeviceAdminForLock())
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    private void requestCameraPermissionForGuide() {
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            refreshPermissionGuide();
+            if (cameraStatus != null) cameraStatus.setText("Camera permission is already granted. Camera remains OFF until you start it.");
+            return;
+        }
+        requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA_REQUEST);
+    }
+
+    private void confirmMicrophonePermission() {
+        new AlertDialog.Builder(this)
+            .setTitle("Use microphone for AirLink audio?")
+            .setMessage("Android microphone permission will be requested now. It is not needed for pairing or other features. The microphone stays OFF until a live audio session is explicitly started.")
+            .setPositiveButton("Continue", (dialog, which) -> {
+                prefs.edit().putBoolean("allow_remote_audio", true).apply();
+                startRemoteAudioStream();
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    private void openNotificationAccessSettings() {
+        if (hasNotificationAccess()) { refreshPermissionGuide(); return; }
+        try { startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")); }
+        catch (Exception e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
+    }
+
+    private void refreshPermissionGuide() {
+        if (permissionGuideStatus == null || prefs == null) return;
+        boolean camera = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+        boolean location = hasLocationPermission();
+        boolean microphone = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+        String micState = microphone ? "Granted (used only when an audio session starts)" : "Not granted (requested only when audio is used)";
+        permissionGuideStatus.setText(
+            "Camera: " + (camera ? "Granted" : "Not granted") + "\\n" +
+            "Location: " + (location ? "Granted" : "Not granted") + "\\n" +
+            "Microphone: " + micState + "\\n" +
+            "Notifications: " + (hasNotificationAccess() ? "Notification Access granted" : "Open Android Notification Access settings") + "\\n" +
+            "Screen sharing: Android confirmation is required for each session" + "\\n" +
+            "Device Admin: " + (isAirLinkDeviceAdminActive() ? "Enabled" : "Not enabled") + "\\n\n" +
+            "No permission is silently enabled. Camera, microphone and screen sharing remain OFF until their own start/approval flow."
+        );
     }
 
     private void lockPhoneScreenAfterConfirmation(String commandId,String token) {
@@ -1035,6 +1099,7 @@ public class MainActivity extends Activity {
         }
     }
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==LOCATION_REQUEST)refreshStatus();
+        if(r==LOCATION_REQUEST || r==CAMERA_REQUEST || r==AUDIO_REQUEST)refreshPermissionGuide();
         if(r==CAMERA_REQUEST){
             if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED){
                 if(localCameraPermissionPending){
@@ -1052,6 +1117,7 @@ public class MainActivity extends Activity {
         if(r==AUDIO_REQUEST){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)startRemoteAudioStream();else if(audioStatus!=null)audioStatus.setText("Microphone permission denied. Live audio remains OFF.");}}
     @Override protected void onActivityResult(int r,int result,Intent data) {
         super.onActivityResult(r,result,data);
+        if (r == DEVICE_ADMIN_REQUEST) refreshPermissionGuide();
         if(r==PHOTO_REQUEST&&result==RESULT_OK&&data!=null){Uri u=data.getData();if(u!=null){photoStatus.setText("A photo was selected locally. Upload/transfer is not implemented yet.");}}
         else if (r == SCREEN_SHARE_REQUEST) {
             String commandId = pendingScreenCommandId;
@@ -1067,7 +1133,7 @@ public class MainActivity extends Activity {
             }
         }
     }
-    @Override protected void onResume(){super.onResume();if(webView!=null)webView.onResume();refreshStatus();if(!prefs.getString("device_token","").isEmpty()){sendHeartbeat();if(prefs.getBoolean("share_screen_time",false))syncDailyUsage();handler.removeCallbacks(heartbeatLoop);handler.postDelayed(heartbeatLoop,60000);handler.removeCallbacks(commandPollLoop);handler.post(commandPollLoop);}}
+    @Override protected void onResume(){super.onResume();if(webView!=null)webView.onResume();refreshStatus();refreshPermissionGuide();if(!prefs.getString("device_token","").isEmpty()){sendHeartbeat();if(prefs.getBoolean("share_screen_time",false))syncDailyUsage();handler.removeCallbacks(heartbeatLoop);handler.postDelayed(heartbeatLoop,60000);handler.removeCallbacks(commandPollLoop);handler.post(commandPollLoop);}}
     @Override protected void onPause(){stopLocalCamera();stopRemoteCameraStream(true);stopRemoteAudioStream(true);stopRemoteScreenStream(true);setFlashlight(false);if(webView!=null)webView.onPause();handler.removeCallbacks(heartbeatLoop);handler.removeCallbacks(commandPollLoop);if(locationManager!=null)try{locationManager.removeUpdates(locationListener);}catch(SecurityException ignored){}super.onPause();}
     @Override public void onBackPressed(){if(webView!=null&&webView.canGoBack())webView.goBack();else super.onBackPressed();}
     @Override protected void onDestroy(){handler.removeCallbacks(heartbeatLoop);stopRemoteCameraStream(true);stopRemoteAudioStream(true);stopRemoteScreenStream(true);if(webView!=null)webView.destroy();network.shutdown();super.onDestroy();}
