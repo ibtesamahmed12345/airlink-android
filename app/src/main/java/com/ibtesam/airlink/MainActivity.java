@@ -78,6 +78,7 @@ public class MainActivity extends Activity {
     private String torchCameraId;
     private boolean cameraRequested=false;
     private boolean localCameraPermissionPending=false;
+    private boolean permissionGuideCameraPending=false;
     private WebRtcCameraStreamer remoteCameraStreamer;
     private WebRtcAudioStreamer remoteAudioStreamer;
     private WebRtcScreenStreamer remoteScreenStreamer;
@@ -868,6 +869,7 @@ public class MainActivity extends Activity {
             if (cameraStatus != null) cameraStatus.setText("Camera permission is already granted. Camera remains OFF until you start it.");
             return;
         }
+        permissionGuideCameraPending = true;
         requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA_REQUEST);
     }
 
@@ -1101,7 +1103,11 @@ public class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==LOCATION_REQUEST)refreshStatus();
         if(r==LOCATION_REQUEST || r==CAMERA_REQUEST || r==AUDIO_REQUEST)refreshPermissionGuide();
         if(r==CAMERA_REQUEST){
-            if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED){
+            if (permissionGuideCameraPending) {
+                permissionGuideCameraPending = false;
+                if (cameraStatus != null) cameraStatus.setText(g.length>0 && g[0]==PackageManager.PERMISSION_GRANTED ? "Camera permission granted. Camera remains OFF until you start a session." : "Camera permission denied. Camera remains OFF.");
+                refreshPermissionGuide();
+            } else if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED){
                 if(localCameraPermissionPending){
                     localCameraPermissionPending = false;
                     cameraRequested = true;
