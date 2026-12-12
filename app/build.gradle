@@ -7,6 +7,12 @@ dependencies {
     implementation 'io.github.webrtc-sdk:android:150.7871.09'
 }
 
+def airlinkKeystorePath = System.getenv("AIRLINK_KEYSTORE_PATH")
+def airlinkStorePassword = System.getenv("AIRLINK_KEYSTORE_PASSWORD")
+def airlinkKeyAlias = System.getenv("AIRLINK_KEY_ALIAS")
+def airlinkKeyPassword = System.getenv("AIRLINK_KEY_PASSWORD")
+def hasAirlinkReleaseSigning = [airlinkKeystorePath, airlinkStorePassword, airlinkKeyAlias, airlinkKeyPassword].every { it != null && !it.isBlank() }
+
 android {
     namespace 'com.ibtesam.airlink'
     compileSdk 35
@@ -17,5 +23,25 @@ android {
         targetSdk 35
         versionCode 1
         versionName '1.0'
+    }
+
+    signingConfigs {
+        release {
+            if (hasAirlinkReleaseSigning) {
+                storeFile file(airlinkKeystorePath)
+                storePassword airlinkStorePassword
+                keyAlias airlinkKeyAlias
+                keyPassword airlinkKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (hasAirlinkReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
+        }
     }
 }
