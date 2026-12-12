@@ -45,3 +45,31 @@ GitHub Actions uses a hosted build machine, so Android Studio does not need to r
 ## Not implemented yet
 
 Background monitoring and file transfer are not implemented. Live screen streaming has a dashboard receiver and Android MediaProjection sender path but still requires end-to-end device testing. Remote lock requires explicit Device Admin enrollment on the phone. Camera and microphone streaming are integrated in the Android source but have not yet been verified end-to-end on a physical phone; some networks may also require a TURN relay. Any media capture must use Android's permission/consent screens, visible indicators, and phone-user approval.
+
+
+## Stable signed release APK (one-time setup)
+
+The workflow can build a production-style, consistently signed release APK once the owner configures a private Android upload keystore. **Never commit the keystore or paste its passwords into source code, issues, chat, or workflow logs.** Keep an encrypted offline backup: losing this key can prevent seamless updates to devices already using the signed app.
+
+On Windows, install a JDK 17 (or use the `keytool.exe` included with Android Studio), open PowerShell in a private folder, and create the keystore:
+
+```powershell
+keytool -genkeypair -v -keystore airlink-release.jks -alias airlink -keyalg RSA -keysize 2048 -validity 10000
+```
+
+Choose and save a strong keystore password and key password. Do not upload the `.jks` file to this repository. Convert it to a single-line Base64 value locally:
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes(".\airlink-release.jks")) | Set-Clipboard
+```
+
+In GitHub, open **Settings → Secrets and variables → Actions → New repository secret** and add these four secrets (the keystore Base64 is pasted from the clipboard):
+
+- `AIRLINK_KEYSTORE_BASE64` — Base64 content of the private `airlink-release.jks` file
+- `AIRLINK_KEYSTORE_PASSWORD` — keystore password
+- `AIRLINK_KEY_ALIAS` — `airlink`
+- `AIRLINK_KEY_PASSWORD` — key password
+
+Then open **Actions → Build AirLink APK → Run workflow**. A successful run will upload both `AirLink-debug-APK` and `AirLink-signed-release-APK`; the latter is the stable-signed release artifact. The workflow verifies the APK signature before upload. Until all four secrets are configured, only the debug APK is built; the workflow will clearly mark the signed release as skipped.
+
+Keep the same keystore and alias for every future update. Increment `versionCode` in `app/build.gradle` before publishing an update. Do not rotate or recreate the key for routine builds.
