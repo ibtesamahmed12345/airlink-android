@@ -171,7 +171,8 @@ public class MainActivity extends Activity {
             action("Refresh permission status",v->refreshPermissionGuide()));
 
         batteryStatus=label("",13,false);
-        addCard(page,"Background reliability (optional)",batteryStatus,
+        addCard(page,"Visible background status sync",batteryStatus,
+            action("Allow AirLink status notification",v->requestStatusNotificationPermission()),
             action("Open Android battery optimization option",v->requestBatteryExemption()),
             action("Refresh battery status",v->refreshBatteryStatus()));
 
@@ -777,6 +778,15 @@ public class MainActivity extends Activity {
         }
         if (pairStatus != null) pairStatus.setText("Disconnected on this phone. Ask the dashboard owner to revoke this device too.");
     }
+    private void requestStatusNotificationPermission() {
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 47);
+        } else if (batteryStatus != null) {
+            batteryStatus.setText("AirLink status notification permission is already available. The ongoing notice stays visible while the status service runs.");
+        }
+    }
+
     private void startHeartbeatService() {
         if (prefs == null || prefs.getString("device_token", "").isEmpty()) return;
         Intent service = new Intent(this, AirLinkHeartbeatService.class);
