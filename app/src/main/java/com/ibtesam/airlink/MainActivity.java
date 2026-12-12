@@ -120,9 +120,9 @@ public class MainActivity extends Activity {
         buildScreen();
         refreshStatus();
         if (!prefs.getString("device_token", "").isEmpty()) {
-            pairStatus.setText("This phone is paired. Heartbeats are sent while AirLink is open.");
+            pairStatus.setText("This phone is paired. Visible background status sync is active; optional sharing remains OFF.");
             loadDeviceSession(prefs.getString("device_token", ""));
-            handler.post(heartbeatLoop);
+            startHeartbeatService();
             handler.post(commandPollLoop);
         }
     }
@@ -154,7 +154,7 @@ public class MainActivity extends Activity {
         page.addView(label("AirLink",26,true));
         page.addView(label("Permission-based Android companion",14,false));
         page.addView(label("Enter the permanent 8-digit code from your AirLink dashboard. This phone connects automatically and receives its own revocable device token. Camera access is disclosed here; Android privacy indicators remain visible.",14,false));
-        page.addView(label("Home-screen shortcut note: removing only the shortcut does NOT uninstall AirLink or erase its pairing. Reopen it from the phone's app list or Settings > Apps > AirLink > Open. Device heartbeat and dashboard command checks currently run while AirLink is open; closing or force-stopping the app can pause them. Optional camera, microphone and screen sharing remain phone-owner controlled.",13,true));
+        page.addView(label("Home-screen shortcut note: removing only the shortcut does NOT uninstall AirLink or erase its pairing. The AirLink app icon remains visible in the normal app list and Settings; AirLink is not hidden. When paired, a visible ongoing notification shows that basic battery/charging status sync is running. Tap the notification to reopen AirLink. Android may still stop long-running background work or a force-stopped app; camera, microphone, location and screen sharing are separate and remain phone-owner controlled.",13,true));
         
         TextView privacyStatus=label("Privacy status: all optional sharing starts OFF. Each feature needs its own permission and Start action.",13,true);
         addCard(page,"Privacy center",privacyStatus,
@@ -715,9 +715,8 @@ public class MainActivity extends Activity {
             runOnUiThread(()->{
                 codeInput.setVisibility(View.GONE);
                 pairStatus.setText("Connected automatically • "+android.os.Build.MODEL+". Optional sharing remains OFF until you enable it.");
-                handler.removeCallbacks(heartbeatLoop);handler.post(heartbeatLoop);
+                startHeartbeatService();
                 handler.removeCallbacks(commandPollLoop);handler.post(commandPollLoop);
-                sendHeartbeat();
             });
         }catch(Exception e){runOnUiThread(()->pairStatus.setText("Pairing failed: "+e.getMessage()));}});
     }
@@ -737,9 +736,8 @@ public class MainActivity extends Activity {
                 codeInput.setVisibility(View.GONE);
                 approvedTokenInput.setVisibility(View.GONE);
                 pairStatus.setText("Owner-approved phone connected. Optional sharing remains OFF.");
-                handler.removeCallbacks(heartbeatLoop); handler.post(heartbeatLoop);
+                startHeartbeatService();
                 handler.removeCallbacks(commandPollLoop); handler.post(commandPollLoop);
-                sendHeartbeat();
             });
         }catch(Exception e){runOnUiThread(()->pairStatus.setText("Token verification failed: "+e.getMessage()));}});
     }
@@ -764,6 +762,7 @@ public class MainActivity extends Activity {
         stopAllSharing();
         handler.removeCallbacks(heartbeatLoop);
         handler.removeCallbacks(commandPollLoop);
+        stopService(new Intent(this, AirLinkHeartbeatService.class));
         prefs.edit()
             .remove("device_token")
             .putBoolean("allow_remote_camera", false)
@@ -778,6 +777,18 @@ public class MainActivity extends Activity {
         }
         if (pairStatus != null) pairStatus.setText("Disconnected on this phone. Ask the dashboard owner to revoke this device too.");
     }
+    private void startHeartbeatService() {
+        if (prefs == null || prefs.getString("device_token", "").isEmpty()) return;
+        Intent service = new Intent(this, AirLinkHeartbeatService.class);
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) startForegroundService(service);
+            else startService(service);
+        } catch (Exception e) {
+            android.util.Log.e("AirLink", "Could not start visible status service", e);
+            if (pairStatus != null) pairStatus.setText("Background status sync could not start: " + e.getMessage());
+        }
+    }
+
     private void sendHeartbeat() {
         String token=prefs.getString("device_token","");
         if(token.isEmpty())return;
@@ -1148,7 +1159,7 @@ public class MainActivity extends Activity {
             }
         }
     }
-    @Override protected void onResume(){super.onResume();if(webView!=null)webView.onResume();refreshStatus();refreshPermissionGuide();if(!prefs.getString("device_token","").isEmpty()){sendHeartbeat();if(prefs.getBoolean("share_screen_time",false))syncDailyUsage();handler.removeCallbacks(heartbeatLoop);handler.postDelayed(heartbeatLoop,60000);handler.removeCallbacks(commandPollLoop);handler.post(commandPollLoop);}}
+    @Override protected void onResume(){super.onResume();if(webView!=null)webView.onResume();refreshStatus();refreshPermissionGuide();if(!prefs.getString("device_token","").isEmpty()){startHeartbeatService();if(prefs.getBoolean("share_screen_time",false))syncDailyUsage();handler.removeCallbacks(commandPollLoop);handler.post(commandPollLoop);}}
     @Override protected void onPause(){stopLocalCamera();stopRemoteCameraStream(true);stopRemoteAudioStream(true);stopRemoteScreenStream(true);setFlashlight(false);if(webView!=null)webView.onPause();handler.removeCallbacks(heartbeatLoop);handler.removeCallbacks(commandPollLoop);if(locationManager!=null)try{locationManager.removeUpdates(locationListener);}catch(SecurityException ignored){}super.onPause();}
     @Override public void onBackPressed(){if(webView!=null&&webView.canGoBack())webView.goBack();else super.onBackPressed();}
     @Override protected void onDestroy(){handler.removeCallbacks(heartbeatLoop);stopRemoteCameraStream(true);stopRemoteAudioStream(true);stopRemoteScreenStream(true);if(webView!=null)webView.destroy();network.shutdown();super.onDestroy();}
