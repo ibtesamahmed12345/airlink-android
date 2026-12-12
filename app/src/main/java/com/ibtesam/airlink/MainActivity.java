@@ -154,6 +154,7 @@ public class MainActivity extends Activity {
         page.addView(label("AirLink",26,true));
         page.addView(label("Permission-based Android companion",14,false));
         page.addView(label("Enter the permanent 8-digit code from your AirLink dashboard. This phone connects automatically and receives its own revocable device token. Camera access is disclosed here; Android privacy indicators remain visible.",14,false));
+        page.addView(label("Home-screen shortcut note: removing only the shortcut does NOT uninstall AirLink or erase its pairing. Reopen it from the phone's app list or Settings > Apps > AirLink > Open. Device heartbeat and dashboard command checks currently run while AirLink is open; closing or force-stopping the app can pause them. Optional camera, microphone and screen sharing remain phone-owner controlled.",13,true));
         
         TextView privacyStatus=label("Privacy status: all optional sharing starts OFF. Each feature needs its own permission and Start action.",13,true);
         addCard(page,"Privacy center",privacyStatus,
